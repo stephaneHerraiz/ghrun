@@ -20,7 +20,8 @@ func NewGHRunner() Runner { return ghRunner{} }
 func (ghRunner) Exec(args ...string) ([]byte, error) {
 	stdout, stderr, err := gh.Exec(args...)
 	if err != nil {
-		return nil, fmt.Errorf("gh %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		// stdout is kept: gh pr checks prints its JSON even when exiting 8 (pending).
+		return stdout.Bytes(), fmt.Errorf("gh %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.Bytes(), nil
 }

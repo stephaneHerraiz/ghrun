@@ -33,3 +33,48 @@ type PR struct {
 	Reviews             []PRReview
 	Threads             []PRThreadSummary
 }
+
+// PRCheck is one CI check of a pull request.
+type PRCheck struct {
+	Name, State, Workflow, Link string
+	RunID                       int64 // parsed from .../actions/runs/<id>/...; 0 for non-Actions checks
+}
+
+// Comment is one human or bot comment.
+type Comment struct {
+	Author    string
+	IsBot     bool
+	Body      string
+	CreatedAt time.Time
+}
+
+// Thread is one inline review thread.
+type Thread struct {
+	Path     string
+	Line     int
+	DiffHunk string
+	Resolved bool
+	Outdated bool
+	Comments []Comment
+}
+
+// ReviewSummary is a submitted review with its body.
+type ReviewSummary struct {
+	Comment
+	State string
+}
+
+// PRCommit is one commit of a pull request.
+type PRCommit struct {
+	OID, Message string
+	CommittedAt  time.Time
+}
+
+// PRFeedback is everything reviewers said on a pull request.
+type PRFeedback struct {
+	Author       string // the PR's author login
+	Reviews      []ReviewSummary
+	Threads      []Thread
+	Conversation []Comment
+	Commits      []PRCommit
+}
