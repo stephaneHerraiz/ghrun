@@ -28,6 +28,7 @@ type GHClient interface {
 
 	ViewerLogin() (string, error)
 	ListPRs(repo gh.RepoRef, mergedSince time.Time) ([]gh.PR, error)
+	GetPR(repo gh.RepoRef, number int) (gh.PR, error)
 	PRChecks(repo gh.RepoRef, number int) ([]gh.PRCheck, error)
 	PRFeedback(repo gh.RepoRef, number int) (gh.PRFeedback, error)
 	PRDiff(repo gh.RepoRef, number int) (string, error)

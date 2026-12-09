@@ -3,6 +3,7 @@ package gh
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -17,6 +18,11 @@ const prsQuery = `query($owner:String!,$name:String!){repository(owner:$owner,na
 open: pullRequests(states:OPEN, first:50, orderBy:{field:UPDATED_AT, direction:DESC}){nodes{` + prFields + `}}
 merged: pullRequests(states:MERGED, first:30, orderBy:{field:UPDATED_AT, direction:DESC}){nodes{` + prFields + `}}
 }}`
+
+// prQuery reads one pull request, with every field of prFields: about one
+// point of the GraphQL budget.
+const prQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){
+pullRequest(number:$number){` + prFields + `}}}`
 
 type jsonLogin struct {
 	Login string `json:"login"`
@@ -130,6 +136,32 @@ func (c *Client) ViewerLogin() (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// GetPR reads one pull request, with the same data as a ListPRs row and the
+// review threads of any author's PR.
+func (c *Client) GetPR(repo RepoRef, number int) (PR, error) {
+	out, err := c.graphql("GetPR", prQuery,
+		"-F", "owner="+repo.Owner,
+		"-F", "name="+repo.Name,
+		"-F", "number="+strconv.Itoa(number))
+	if err != nil {
+		return PR{}, err
+	}
+	var resp struct {
+		Data struct {
+			Repository struct {
+				PullRequest *jsonPR `json:"pullRequest"`
+			} `json:"repository"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return PR{}, fmt.Errorf("parsing pull request: %w", err)
+	}
+	if resp.Data.Repository.PullRequest == nil {
+		return PR{}, fmt.Errorf("pull request %s#%d not found", repo, number)
+	}
+	return resp.Data.Repository.PullRequest.toPR(repo), nil
 }
 
 // ListPRs returns open PRs and recently merged ones (mergedAt >= mergedSince)

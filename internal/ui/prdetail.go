@@ -95,8 +95,7 @@ func (d *prdetail) loadCmd() tea.Cmd {
 	d.lastLoad = d.now()
 	d.readReview()
 	pr := d.pr()
-	since := d.now().Add(-time.Duration(d.cfg.PRs.MergedWindowDays) * 24 * time.Hour)
-	return tea.Batch(loadPRRowCmd(d.client, pr.Repo, pr.Number, since),
+	return tea.Batch(loadPRRowCmd(d.client, pr.Repo, pr.Number),
 		loadPRChecksCmd(d.client, pr.Repo, pr.Number),
 		loadPRFeedbackCmd(d.client, pr.Repo, pr.Number))
 }
@@ -152,7 +151,7 @@ func (d *prdetail) is(repo gh.RepoRef, number int) bool {
 func (d *prdetail) Update(msg tea.Msg) (Screen, tea.Cmd) {
 	switch m := msg.(type) {
 	case prRowLoadedMsg:
-		if !d.is(m.repo, m.number) || m.err != nil || !m.found {
+		if !d.is(m.repo, m.number) || m.err != nil {
 			return d, nil // keep the row we have
 		}
 		row := prs.Classify(m.pr, d.viewer)

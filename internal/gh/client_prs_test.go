@@ -2,6 +2,7 @@ package gh
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -117,5 +118,43 @@ func TestViewerLogin(t *testing.T) {
 	}
 	if !slices.Equal(fake.calls[0], []string{"api", "user", "-q", ".login"}) {
 		t.Errorf("argv: %v", fake.calls[0])
+	}
+}
+
+const onePRFixture = `{"data":{"repository":{"pullRequest":{
+  "number":12,"title":"One","url":"u12","isDraft":false,"state":"OPEN","author":{"login":"me"},"headRefOid":"h12",
+  "mergedAt":null,"updatedAt":"2026-12-08T10:00:00Z","reviewDecision":"CHANGES_REQUESTED",
+  "commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]},
+  "reviewRequests":{"nodes":[{"requestedReviewer":{"__typename":"User","login":"bob"}}]},
+  "reviews":{"nodes":[{"author":{"login":"bob"},"state":"CHANGES_REQUESTED","submittedAt":"2026-12-07T12:00:00Z","commit":{"oid":"h11"}}]},
+  "reviewThreads":{"nodes":[{"isResolved":false,"comments":{"nodes":[{"author":{"__typename":"User","login":"bob"}}]}}]}
+}}}}`
+
+func TestGetPRReadsOnePullRequest(t *testing.T) {
+	fake := (&fakeRunner{}).push(onePRFixture, nil)
+	p, err := NewClient(fake).GetPR(RepoRef{"o", "r"}, 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := fake.calls[0]
+	if len(fake.calls) != 1 || c[0] != "api" || c[1] != "graphql" || !slices.Contains(c, "number=12") ||
+		!slices.Contains(c, "owner=o") || !slices.Contains(c, "name=r") {
+		t.Fatalf("calls: %v", fake.calls)
+	}
+	if !strings.Contains(strings.Join(c, " "), "pullRequest(number:$number)") {
+		t.Errorf("not a single-PR query: %v", c)
+	}
+	if p.Number != 12 || p.Repo != (RepoRef{"o", "r"}) || p.HeadSHA != "h12" || p.CIState != "SUCCESS" ||
+		p.ReviewDecision != "CHANGES_REQUESTED" || !slices.Equal(p.RequestedReviewers, []string{"bob"}) ||
+		len(p.Reviews) != 1 || p.Reviews[0].CommitOID != "h11" ||
+		len(p.Threads) != 1 || p.Threads[0].LastAuthor != "bob" || p.Threads[0].Resolved {
+		t.Errorf("pr: %+v", p)
+	}
+}
+
+func TestGetPRNotFound(t *testing.T) {
+	fake := (&fakeRunner{}).push(`{"data":{"repository":{"pullRequest":null}}}`, nil)
+	if _, err := NewClient(fake).GetPR(RepoRef{"o", "r"}, 12); err == nil {
+		t.Fatal("want an error")
 	}
 }

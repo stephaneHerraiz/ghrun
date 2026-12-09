@@ -370,18 +370,21 @@ func TestPRDetailRowRefreshMakesReviewStale(t *testing.T) {
 		t.Errorf("v must review the current head B, got %q", got)
 	}
 
-	// A load that fails, or no longer lists the PR, keeps the row.
-	s = feed(t, s, prRowLoadedMsg{repo: repoA, number: 12, err: errorString("boom")},
-		prRowLoadedMsg{repo: repoA, number: 12})
+	// A load that fails keeps the row.
+	s = feed(t, s, prRowLoadedMsg{repo: repoA, number: 12, err: errorString("boom")})
 	if got := s.(*prdetail).pr().HeadSHA; got != "B" {
 		t.Errorf("head = %q, want B kept", got)
+	}
+	// The row is read alone, not through the repo's whole PR list.
+	if fc.lists != 0 {
+		t.Errorf("the detail listed the repo's PRs %d times", fc.lists)
 	}
 }
 
 func TestAppRoutesPRRowToBuriedDetail(t *testing.T) {
 	a, _ := newReviewApp(t, "claude")
 	a, _ = step(a, openPRDetailMsg{row: prs.Row{PR: reviewPR("A")}}, pushMsg{screen: stubScreen{"run"}},
-		prRowLoadedMsg{repo: repoA, number: 12, pr: reviewPR("B"), found: true})
+		prRowLoadedMsg{repo: repoA, number: 12, pr: reviewPR("B")})
 	if got := a.stack[len(a.stack)-2].(*prdetail).pr().HeadSHA; got != "B" {
 		t.Errorf("a buried detail must receive its row, head = %q", got)
 	}

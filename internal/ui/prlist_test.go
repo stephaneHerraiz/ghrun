@@ -19,11 +19,25 @@ type fakePRClient struct {
 	prs    map[string][]gh.PR // keyed "owner/name"
 	errs   map[string]error
 	opened []string // "owner/name#number" passed to OpenPRWeb
+	lists  int      // ListPRs calls
 }
 
 func (f *fakePRClient) ViewerLogin() (string, error) { return f.viewer, nil }
 
+func (f *fakePRClient) GetPR(repo gh.RepoRef, number int) (gh.PR, error) {
+	if err := f.errs[repo.String()]; err != nil {
+		return gh.PR{}, err
+	}
+	for _, pr := range f.prs[repo.String()] {
+		if pr.Number == number {
+			return pr, nil
+		}
+	}
+	return gh.PR{}, errorString("not found")
+}
+
 func (f *fakePRClient) ListPRs(repo gh.RepoRef, _ time.Time) ([]gh.PR, error) {
+	f.lists++
 	if err := f.errs[repo.String()]; err != nil {
 		return nil, err
 	}

@@ -466,6 +466,7 @@ ghrun invents nothing: it wraps the `gh` CLI (and its API). Overview:
 | rerun / rerun-failed / cancel | `gh run rerun {id}` / `--failed` / `gh run cancel {id}` |
 | Open web | `gh run view {id} --web` |
 | Pull requests of a repo (open + recently merged) | `gh api graphql` (`ListPRs`, one call per favorite repo) |
+| One pull request (its detail's header, refreshed) | `gh api graphql` (`GetPR`, one call per refresh) |
 | Authenticated login (PR grouping) | `gh api user` |
 | PR checks | `gh pr checks {n} -R {o}/{r} --json name,state,link,workflow` |
 | PR reviews, threads, conversation, commits | `gh api graphql` (`PRFeedback`, one call per PR) |
