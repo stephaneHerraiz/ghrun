@@ -22,10 +22,14 @@ commits(first:250){nodes{commit{oid message committedDate}}}
 var actionsRunRE = regexp.MustCompile(`/actions/runs/(\d+)`)
 
 // PRChecks returns the CI checks of a pull request. gh exits with status 8
-// while checks are pending; that is not an error.
+// while checks are pending, and with status 1 and "no checks reported" when
+// the PR has none; neither is an error.
 func (c *Client) PRChecks(repo RepoRef, number int) ([]PRCheck, error) {
 	out, err := c.run.Exec("pr", "checks", strconv.Itoa(number), "-R", repo.String(),
 		"--json", "name,state,link,workflow")
+	if err != nil && strings.Contains(err.Error(), "no checks reported") {
+		return []PRCheck{}, nil
+	}
 	if err != nil && !(strings.Contains(err.Error(), "exit status 8") && len(out) > 0) {
 		return nil, err
 	}

@@ -54,6 +54,18 @@ const feedbackFixture = `{"data":{"repository":{"pullRequest":{
 "commits":{"nodes":[{"commit":{"oid":"abc","message":"feat: x","committedDate":"2026-12-06T09:00:00Z"}}]}
 }}}}`
 
+func TestPRChecksNoChecksIsEmpty(t *testing.T) {
+	// gh exits 1 when a PR has no checks at all.
+	f := (&fakeRunner{}).push("", errors.New("gh pr checks 5 -R o/r --json name,state,link,workflow: exit status 1: no checks reported on the 'feat/x' branch"))
+	got, err := NewClient(f).PRChecks(RepoRef{"o", "r"}, 5)
+	if err != nil {
+		t.Fatalf("want no error, got %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("want no checks, got %+v", got)
+	}
+}
+
 func TestPRFeedbackParsesThreadsAndBots(t *testing.T) {
 	f := (&fakeRunner{}).push(feedbackFixture, nil)
 	fb, err := NewClient(f).PRFeedback(prRepo, 7)
