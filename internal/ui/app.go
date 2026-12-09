@@ -646,14 +646,17 @@ func (a App) footer() string {
 		}
 		if a.prsEnabled() {
 			lines[0] = "Navigation: [W] workflows · [U] runs · [R] repos (home) · [P] pull requests · esc back · q quit"
-			handover := ""
+			actions := ""
+			if a.cfg.Review.IsEnabled() {
+				actions += " · v review with Claude"
+			}
 			if a.cfg.Chat.IsEnabled() {
-				handover += " · c chat"
+				actions += " · c chat"
 			}
 			if a.cfg.Learn.IsEnabled() {
-				handover += " · L learn"
+				actions += " · L learn"
 			}
-			lines = append(lines, "PRs: Enter detail · v review with Claude"+handover+" · o open web · g refresh · detail: ↑/↓ checks · Enter run · pgup/pgdn scroll · w Claude review")
+			lines = append(lines, "PRs: Enter detail"+actions+" · o open web · g refresh · detail: ↑/↓ checks · Enter run · pgup/pgdn scroll · w Claude review")
 		}
 		keys = strings.Join(append(lines, "? hide help"), "\n")
 	} else {

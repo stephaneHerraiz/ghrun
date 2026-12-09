@@ -277,6 +277,22 @@ func TestReviewHelpLineMentionsV(t *testing.T) {
 	}
 }
 
+func TestHelpLineHidesDisabledPRActions(t *testing.T) {
+	off := false
+	a, _ := newReviewApp(t, "claude")
+	a.cfg.Review.Enabled, a.cfg.Chat.Enabled, a.cfg.Learn.Enabled = &off, &off, &off
+	a, _ = step(a, key("?"))
+	line := lineWith(a.View(), "PRs:")
+	if line == "" {
+		t.Fatalf("no PRs help line:\n%s", a.View())
+	}
+	for _, hint := range []string{"v review", "c chat", "L learn"} {
+		if strings.Contains(line, hint) {
+			t.Errorf("disabled %q in the help line: %q", hint, line)
+		}
+	}
+}
+
 // sequenced unrolls a tea.Sequence command: its commands, in order, not yet
 // run. ok is false when cmd is not a sequence (e.g. a tea.Batch).
 func sequenced(cmd tea.Cmd) ([]tea.Cmd, bool) {
