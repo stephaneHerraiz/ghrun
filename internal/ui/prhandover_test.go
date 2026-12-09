@@ -141,7 +141,7 @@ func TestLearnNothingNewDoesNotLaunch(t *testing.T) {
 	_, cmd := step(a, key("L"))
 	a, cmd = step(a, msgOf[learnRequestMsg](t, cmd))
 	msg := cmd()
-	if _, ok := msg.(noteMsg); !ok {
+	if p, ok := msg.(prPreparedMsg); !ok || p.msg != (noteMsg{text: "nothing new to learn on o/alpha#12"}) {
 		t.Fatalf("nothing new: want a note and no launch, got %#v", msg)
 	}
 	a, _ = step(a, msg)
@@ -329,5 +329,52 @@ func TestPRChatAndLearnHintsFollowConfig(t *testing.T) {
 	b, _ = step(b, key("?"))
 	if line := lineWith(b.View(), "PRs:"); strings.Contains(line, "c chat") || strings.Contains(line, "L learn") {
 		t.Errorf("the help line must hide disabled features: %q", line)
+	}
+}
+
+func TestPRChatAndLearnIgnoreRepeatsWhilePreparing(t *testing.T) {
+	c := &fakeHandoverClient{fakePRDetailClient: fakePRDetailClient{feedback: learnFeedback()}, diff: "diff"}
+	a, _ := newHandoverApp(t, c, reviewPR("A"), t.TempDir())
+	row := prs.Row{PR: reviewPR("A"), Group: prs.GroupMine}
+
+	a, prep := step(a, prChatRequestMsg{row: row})
+	if prep == nil {
+		t.Fatal("c must start preparing the chat")
+	}
+	if !strings.Contains(a.View(), "preparing") {
+		t.Errorf("a preparing note must be shown:\n%s", a.View())
+	}
+	// Repeats on the same PR, chat or learn, are ignored until it is ready.
+	if _, cmd := step(a, prChatRequestMsg{row: row}); cmd != nil {
+		t.Errorf("a second c must be ignored, got %#v", runBatch(cmd))
+	}
+	if _, cmd := step(a, learnRequestMsg{row: row}); cmd != nil {
+		t.Errorf("L must be ignored while the chat is prepared, got %#v", runBatch(cmd))
+	}
+
+	a, _ = step(a, prep())
+	if !a.suspended {
+		t.Fatal("the prepared chat must take the terminal")
+	}
+	if strings.Contains(a.View(), "preparing") {
+		t.Errorf("the note must go once ready:\n%s", a.View())
+	}
+	a, _ = step(a, chatDoneMsg{})
+	if _, cmd := step(a, prChatRequestMsg{row: row}); cmd == nil {
+		t.Error("c must work again once the chat was prepared")
+	}
+}
+
+func TestPRLearnPreparationEndsOnNothingNew(t *testing.T) {
+	c := &fakeHandoverClient{fakePRDetailClient: fakePRDetailClient{feedback: gh.PRFeedback{Author: "me"}}}
+	a, _ := newHandoverApp(t, c, reviewPR("A"), t.TempDir())
+	row := prs.Row{PR: reviewPR("A"), Group: prs.GroupMine}
+	a, prep := step(a, learnRequestMsg{row: row})
+	a, _ = step(a, prep())
+	if !strings.Contains(a.View(), "nothing new to learn") {
+		t.Errorf("the outcome must reach the footer:\n%s", a.View())
+	}
+	if _, cmd := step(a, learnRequestMsg{row: row}); cmd == nil {
+		t.Error("L must work again once the preparation ended")
 	}
 }

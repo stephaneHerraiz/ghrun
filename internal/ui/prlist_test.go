@@ -262,6 +262,9 @@ func runBatch(cmd tea.Cmd) []tea.Msg {
 		return nil
 	}
 	msg := cmd()
+	if p, ok := msg.(prPreparedMsg); ok {
+		return append([]tea.Msg{msg}, p.msg) // tests look for the outcome too
+	}
 	if cmds, ok := sequenceCmds(msg); ok {
 		var out []tea.Msg
 		for _, c := range cmds {

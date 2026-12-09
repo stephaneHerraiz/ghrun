@@ -54,6 +54,7 @@ type App struct {
 	prCtx      context.Context // cancelled by main on exit, killing running reviews
 	viewer     string          // the authenticated login, cached from viewerLoadedMsg
 	reviewing  map[string]bool // Claude reviews in progress, keyed by prKey
+	preparing  map[string]bool // PR chats/learns being prepared, keyed by prKey
 }
 
 // homeScreen returns the home/initial screen: the org picker until a default
@@ -284,6 +285,12 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.push(d)
 		a.syncReviews(false)
 		return a, tea.Batch(cmd, a.retick())
+	case prPreparedMsg:
+		delete(a.preparing, m.key)
+		if a.noteText == m.note {
+			a.noteText = ""
+		}
+		return a.Update(m.msg)
 	case reviewRequestMsg:
 		return a, a.requestReview(m)
 	case prChatRequestMsg:
@@ -500,9 +507,26 @@ func (a *App) requestPRChat(m prChatRequestMsg) tea.Cmd {
 	if _, err := exec.LookPath(a.cfg.Chat.ClaudeCmd); err != nil {
 		return func() tea.Msg { return errMsg{err: fmt.Errorf("chat unavailable: %w", err)} }
 	}
+	k := prKey(pr.Repo, pr.Number)
+	if a.preparing[k] {
+		return nil
+	}
 	ws := prclaude.ResolveWorkspace(pr.Repo, a.cfg.PRs.Workspaces, a.cfg.Chat.CloneRoots)
 	tmpDir := filepath.Join(a.prStateDir, "tmp")
-	return prChatCmd(a.client, a.cfg, a.prStore, a.prStateDir, tmpDir, m.row, ws, a.detailFeedback(pr))
+	return a.prepare(k, "preparing the chat about "+k+"…",
+		prChatCmd(a.client, a.cfg, a.prStore, a.prStateDir, tmpDir, m.row, ws, a.detailFeedback(pr)))
+}
+
+// prepare marks the PR keyed k as having a chat or learn in preparation,
+// shows note, and wraps cmd so its outcome ends the preparation. While it
+// runs, further c/L on that PR are ignored.
+func (a *App) prepare(k, note string, cmd tea.Cmd) tea.Cmd {
+	if a.preparing == nil {
+		a.preparing = map[string]bool{}
+	}
+	a.preparing[k] = true
+	a.noteText = note
+	return func() tea.Msg { return prPreparedMsg{key: k, note: note, msg: cmd()} }
 }
 
 // requestLearn gates a learn request: claude and a workspace are required,
@@ -514,6 +538,10 @@ func (a *App) requestLearn(m learnRequestMsg) tea.Cmd {
 	}
 	fail := func(err error) tea.Cmd { return func() tea.Msg { return errMsg{err: err} } }
 	pr := m.row.PR
+	k := prKey(pr.Repo, pr.Number)
+	if a.preparing[k] {
+		return nil
+	}
 	if _, err := exec.LookPath(a.cfg.Learn.ClaudeCmd); err != nil {
 		return fail(fmt.Errorf("learn unavailable: %w", err))
 	}
@@ -526,11 +554,12 @@ func (a *App) requestLearn(m learnRequestMsg) tea.Cmd {
 		return fail(errors.New("learn: your GitHub login is not loaded yet"))
 	}
 	if !m.confirmed && pr.State == "OPEN" && m.row.Unanswered > 0 {
-		k, n := prKey(pr.Repo, pr.Number), m.row.Unanswered
+		n := m.row.Unanswered
 		return func() tea.Msg { return learnConfirmMsg{key: k, unanswered: n} }
 	}
 	tmpDir := filepath.Join(a.prStateDir, "tmp")
-	return prLearnCmd(a.client, a.cfg, a.prLearned, a.viewer, a.prStateDir, tmpDir, m.row, ws, a.detailFeedback(pr))
+	return a.prepare(k, "preparing the learn from "+k+"…",
+		prLearnCmd(a.client, a.cfg, a.prLearned, a.viewer, a.prStateDir, tmpDir, m.row, ws, a.detailFeedback(pr)))
 }
 
 // recordLearn records a successful learn session and refreshes the learn

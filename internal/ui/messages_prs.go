@@ -153,6 +153,15 @@ func loadPRRowCmd(c GHClient, repo gh.RepoRef, number int) tea.Cmd {
 	}
 }
 
+// prPreparedMsg ends the preparation of a PR chat or learn: msg is its
+// outcome (the session to launch, an error or a note), note the footer notice
+// shown meanwhile.
+type prPreparedMsg struct {
+	key  string
+	note string
+	msg  tea.Msg
+}
+
 // noteMsg puts a non-error notice in the footer.
 type noteMsg struct{ text string }
 
