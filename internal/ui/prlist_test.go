@@ -65,7 +65,7 @@ func prCfg(favs ...string) config.Config {
 func newTestPRList(t *testing.T, c GHClient, cfg config.Config) *prlist {
 	t.Helper()
 	dir := t.TempDir()
-	l, _ := newPRList(c, cfg, prs.ReviewStore{Dir: dir}, prs.LearnState{Path: dir + "/learned.json"})
+	l, _ := newPRList(c, cfg, prs.ReviewStore{Dir: dir}, prs.LearnState{Path: dir + "/learned.json"}, "")
 	return l
 }
 
@@ -239,7 +239,7 @@ func TestPRListLoadsViewerAndEveryFavorite(t *testing.T) {
 		"o/alpha": {{Repo: repoA, Number: 1, Author: "me", State: "OPEN"}},
 	}}
 	dir := t.TempDir()
-	_, cmd := newPRList(fc, prCfg("o/alpha", "o/beta"), prs.ReviewStore{Dir: dir}, prs.LearnState{Path: dir + "/l.json"})
+	_, cmd := newPRList(fc, prCfg("o/alpha", "o/beta"), prs.ReviewStore{Dir: dir}, prs.LearnState{Path: dir + "/l.json"}, "")
 	msgs := runBatch(cmd)
 	var viewers, loads int
 	for _, m := range msgs {
@@ -293,7 +293,7 @@ func TestPRListShowsClaudeReviewState(t *testing.T) {
 	if err := store.Save(repoA, 5, prs.ReviewMeta{HeadSHA: "abc"}, []byte("ok")); err != nil {
 		t.Fatal(err)
 	}
-	l, _ := newPRList(&fakePRClient{}, prCfg("o/alpha"), store, prs.LearnState{Path: dir + "/l.json"})
+	l, _ := newPRList(&fakePRClient{}, prCfg("o/alpha"), store, prs.LearnState{Path: dir + "/l.json"}, "")
 	s := feed(t, l, viewerLoadedMsg{login: "me"}, prsLoadedMsg{repo: repoA, prs: []gh.PR{pr}})
 	if !strings.Contains(lineWith(s.View(), "alpha#5"), "✓") {
 		t.Errorf("an up-to-date review must show ✓:\n%s", s.View())

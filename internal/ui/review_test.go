@@ -390,6 +390,20 @@ func TestAppRoutesPRRowToBuriedDetail(t *testing.T) {
 	}
 }
 
+func TestPRListReusesTheCachedViewer(t *testing.T) {
+	a, _ := newReviewApp(t, "claude") // the viewer "me" is now cached
+	a, cmd := step(a, key("P"))
+	for _, m := range runBatch(cmd) {
+		if _, ok := m.(viewerLoadedMsg); ok {
+			t.Error("P must not fetch the viewer again")
+		}
+	}
+	a, _ = step(a, prsLoadedMsg{repo: repoA, prs: []gh.PR{reviewPR("A")}})
+	if v := a.View(); !strings.Contains(v, "alpha#12") {
+		t.Errorf("the list must show its rows without a viewer load:\n%s", v)
+	}
+}
+
 func TestPRDetailConfirmationFitsTheTerminal(t *testing.T) {
 	a, store := newReviewApp(t, fakeClaudeBin(t, "echo LGTM"))
 	if err := store.Save(repoA, 12, prs.ReviewMeta{HeadSHA: "A"}, []byte("ok")); err != nil {

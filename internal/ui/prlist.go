@@ -62,9 +62,9 @@ type prlist struct {
 // keep working; g still refreshes.
 const minAutoRefreshBudget = 300
 
-// newPRList builds the PR list and starts its loads: the viewer's login plus
-// one ListPRs per favorite, issued together.
-func newPRList(c GHClient, cfg config.Config, store prs.ReviewStore, learned prs.LearnState) (*prlist, tea.Cmd) {
+// newPRList builds the PR list and starts its loads: the viewer's login unless
+// viewer already holds it, plus one ListPRs per favorite, issued together.
+func newPRList(c GHClient, cfg config.Config, store prs.ReviewStore, learned prs.LearnState, viewer string) (*prlist, tea.Cmd) {
 	var favs []gh.RepoRef
 	for _, s := range cfg.Favorites {
 		if r, err := gh.ParseRepoRef(s); err == nil {
@@ -77,6 +77,7 @@ func newPRList(c GHClient, cfg config.Config, store prs.ReviewStore, learned prs
 		store:      store,
 		learned:    learned,
 		favs:       favs,
+		viewer:     viewer,
 		byRepo:     map[string][]gh.PR{},
 		loaded:     map[string]bool{},
 		failed:     map[string]bool{},

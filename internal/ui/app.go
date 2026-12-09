@@ -592,7 +592,7 @@ func (a App) handleGoto(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.stack = []Screen{a.show(s)}
 		return a, tea.Batch(cmd, a.retick())
 	case gotoPRsMsg:
-		l, cmd := newPRList(a.client, a.cfg, a.prStore, a.prLearned)
+		l, cmd := newPRList(a.client, a.cfg, a.prStore, a.prLearned, a.viewer)
 		a.repo = nil // the list spans every favorite
 		a.stack = a.stack[:1]
 		a.push(l)
