@@ -2,13 +2,18 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/stephaneHerraiz/ghrun/internal/config"
 	"github.com/stephaneHerraiz/ghrun/internal/gh"
+	"github.com/stephaneHerraiz/ghrun/internal/prclaude"
 	"github.com/stephaneHerraiz/ghrun/internal/prs"
 )
 
@@ -29,6 +34,7 @@ type App struct {
 	width      int
 	height     int
 	errText    string
+	noteText   string // a non-error footer notice, cleared like errText
 	showHelp   bool
 	saveConfig func(config.Config) error
 	explainSvc ExplainService // nil when explain is disabled or unconfigured
@@ -47,6 +53,7 @@ type App struct {
 	prStateDir string          // empty: the PR area is unavailable
 	prCtx      context.Context // cancelled by main on exit, killing running reviews
 	viewer     string          // the authenticated login, cached from viewerLoadedMsg
+	reviewing  map[string]bool // Claude reviews in progress, keyed by prKey
 }
 
 // homeScreen returns the home/initial screen: the org picker until a default
@@ -268,8 +275,25 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.repo = &repo
 		d, cmd := newPRDetail(a.client, m.row, a.prStore)
 		d.interval = prRefreshInterval(a.cfg)
+		d.reviewEnabled = a.cfg.Review.IsEnabled()
+		d.workspace = prclaude.ResolveWorkspace(repo, a.cfg.PRs.Workspaces, a.cfg.Chat.CloneRoots)
 		a.push(d)
+		a.syncReviews(false)
 		return a, tea.Batch(cmd, a.retick())
+	case reviewRequestMsg:
+		return a, a.requestReview(m)
+	case reviewDoneMsg:
+		delete(a.reviewing, m.key)
+		a.syncReviews(true)
+		switch {
+		case m.err != nil:
+			a.errText = m.err.Error()
+		case m.meta.ExitCode != 0:
+			a.errText = fmt.Sprintf("review of %s failed (exit %d)", m.key, m.meta.ExitCode)
+		default:
+			a.noteText = fmt.Sprintf("review of %s done", m.key)
+		}
+		return a, tea.Tick(errBannerTTL, func(time.Time) tea.Msg { return clearErrMsg{} })
 
 	case orgSelectedMsg:
 		a.cfg.DefaultOrg = m.org
@@ -384,7 +408,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, nil
 	case clearErrMsg:
-		a.errText = ""
+		a.errText, a.noteText = "", ""
 		return a, nil
 	}
 
@@ -395,6 +419,56 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, cmd
 	}
 	return a, nil
+}
+
+// requestReview gates a review request and, when it passes, marks the PR as
+// being reviewed and starts the review in the background.
+func (a *App) requestReview(m reviewRequestMsg) tea.Cmd {
+	if !a.prsEnabled() || !a.cfg.Review.IsEnabled() {
+		return nil
+	}
+	fail := func(err error) tea.Cmd { return func() tea.Msg { return errMsg{err: err} } }
+	pr := m.row.PR
+	k := prKey(pr.Repo, pr.Number)
+	if _, err := exec.LookPath(a.cfg.Review.ClaudeCmd); err != nil {
+		return fail(fmt.Errorf("review unavailable: %w", err))
+	}
+	if a.reviewing[k] {
+		return fail(errors.New("review already running"))
+	}
+	if !m.force && a.prStore.State(pr.Repo, pr.Number, pr.HeadSHA) == prs.ReviewCurrent {
+		return func() tea.Msg { return reviewConfirmMsg{key: k} }
+	}
+	if a.reviewing == nil {
+		a.reviewing = map[string]bool{}
+	}
+	a.reviewing[k] = true
+	a.syncReviews(false)
+	tmpDir := filepath.Join(a.prStateDir, "tmp")
+	return runReviewCmd(a.prCtx, a.cfg, a.prStore, tmpDir, m.row)
+}
+
+// syncReviews stamps the reviews in progress onto the stacked PR screens and,
+// with reread, has them re-read their review state from the store.
+func (a *App) syncReviews(reread bool) {
+	for _, s := range a.stack {
+		switch s := s.(type) {
+		case *prlist:
+			s.running = maps.Clone(a.reviewing)
+			if s.running == nil {
+				s.running = map[string]bool{}
+			}
+			if reread {
+				s.readReviews()
+			}
+		case *prdetail:
+			s.running = a.reviewing[prKey(s.pr().Repo, s.pr().Number)]
+			if reread {
+				s.readReview()
+				s.layout()
+			}
+		}
+	}
 }
 
 // handleGoto resolves a global navigation message into stack operations.
@@ -410,6 +484,7 @@ func (a App) handleGoto(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.repo = nil // the list spans every favorite
 		a.stack = a.stack[:1]
 		a.push(l)
+		a.syncReviews(false)
 		return a, tea.Batch(cmd, a.retick())
 	case gotoWorkflowsMsg:
 		repo, ok := a.currentRepo()
@@ -459,7 +534,7 @@ func (a App) footer() string {
 		}
 		if a.prsEnabled() {
 			lines[0] = "Navigation: [W] workflows · [U] runs · [R] repos (home) · [P] pull requests · esc back · q quit"
-			lines = append(lines, "PRs: Enter detail · o open web · g refresh · detail: ↑/↓ checks · Enter run · pgup/pgdn scroll · w Claude review")
+			lines = append(lines, "PRs: Enter detail · v review with Claude · o open web · g refresh · detail: ↑/↓ checks · Enter run · pgup/pgdn scroll · w Claude review")
 		}
 		keys = strings.Join(append(lines, "? hide help"), "\n")
 	} else {
@@ -469,10 +544,14 @@ func (a App) footer() string {
 		}
 		keys = "[W]orkflows  [U] runs  [R]epos" + prKeys + "  ·  esc back  ?  help  q quit"
 	}
-	if a.errText != "" {
-		return errStyle.Render("⚠ "+a.errText) + "\n" + footerStyle.Render(keys)
+	var banner string
+	if a.noteText != "" {
+		banner += okStyle.Render(a.noteText) + "\n"
 	}
-	return footerStyle.Render(keys)
+	if a.errText != "" {
+		banner += errStyle.Render("⚠ "+a.errText) + "\n"
+	}
+	return banner + footerStyle.Render(keys)
 }
 
 // View renders breadcrumb + active screen + footer.

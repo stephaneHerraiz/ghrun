@@ -1,12 +1,15 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/stephaneHerraiz/ghrun/internal/config"
 	"github.com/stephaneHerraiz/ghrun/internal/gh"
+	"github.com/stephaneHerraiz/ghrun/internal/prclaude"
 	"github.com/stephaneHerraiz/ghrun/internal/prs"
 )
 
@@ -93,5 +96,37 @@ func loadReviewCmd(path string) tea.Cmd {
 	return func() tea.Msg {
 		b, err := os.ReadFile(path)
 		return reviewLoadedMsg{path: path, text: string(b), err: err}
+	}
+}
+
+// reviewRequestMsg asks the App to run a Claude review of row's PR at the
+// head SHA the row holds. force skips the "a review for this head exists"
+// confirmation.
+type reviewRequestMsg struct {
+	row   prs.Row
+	force bool
+}
+
+// reviewConfirmMsg tells the screen that sent a request that an up-to-date
+// review exists: it asks the user before re-running.
+type reviewConfirmMsg struct{ key string }
+
+// reviewDoneMsg reports a finished review of the PR keyed "owner/name#n".
+type reviewDoneMsg struct {
+	key  string
+	meta prs.ReviewMeta
+	err  error
+}
+
+// runReviewCmd runs a headless Claude review of row's PR at the head SHA the
+// row holds (captured now, not when the review ends). ctx kills the run.
+func runReviewCmd(ctx context.Context, cfg config.Config, store prs.ReviewStore, tmpDir string, row prs.Row) tea.Cmd {
+	pr := row.PR
+	t := prclaude.Target{Repo: pr.Repo, Number: pr.Number, URL: pr.URL, HeadSHA: pr.HeadSHA}
+	k := prKey(pr.Repo, pr.Number)
+	return func() tea.Msg {
+		ws := prclaude.ResolveWorkspace(pr.Repo, cfg.PRs.Workspaces, cfg.Chat.CloneRoots)
+		meta, err := prclaude.RunReview(ctx, cfg.Review.ClaudeCmd, ws, tmpDir, cfg.Review.Prompt, t, store)
+		return reviewDoneMsg{key: k, meta: meta, err: err}
 	}
 }

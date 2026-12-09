@@ -111,15 +111,14 @@ func TestPRDetailEnterOnActionsCheckPushesRunDetail(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("Enter on an Actions check must emit a command")
 	}
+	// The run detail's own load (index 1) is not run: the fake has no GetRun.
+	cmds, ok := sequenced(cmd)
+	if !ok || len(cmds) == 0 {
+		t.Fatalf("Enter must sequence the push and the load, got %#v", cmd)
+	}
 	var pushed Screen
-	for _, c := range cmd().(tea.BatchMsg) {
-		if c == nil {
-			continue
-		}
-		if pm, ok := c().(pushMsg); ok {
-			pushed = pm.screen
-			break
-		}
+	if pm, ok := cmds[0]().(pushMsg); ok {
+		pushed = pm.screen
 	}
 	rd, ok := pushed.(*rundetail)
 	if !ok {

@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stephaneHerraiz/ghrun/internal/config"
 	"github.com/stephaneHerraiz/ghrun/internal/gh"
+	"github.com/stephaneHerraiz/ghrun/internal/prclaude"
 	"github.com/stephaneHerraiz/ghrun/internal/prs"
 )
 
@@ -37,6 +38,13 @@ type prdetail struct {
 
 	reviewState prs.ReviewState
 	reviewPath  string // latest stored Claude review, "" when none
+
+	// Stamped by the App.
+	reviewEnabled bool               // v is offered
+	running       bool               // a review of this PR is in progress
+	workspace     prclaude.Workspace // where the review runs
+
+	confirm bool // v asked to confirm re-running an up-to-date review: a second v confirms
 
 	vp            viewport.Model
 	ready         bool
@@ -139,6 +147,11 @@ func (d *prdetail) Update(msg tea.Msg) (Screen, tea.Cmd) {
 			return d, func() tea.Msg { return errMsg{err: m.err} }
 		}
 		return d, nil
+	case reviewConfirmMsg:
+		if m.key == prKey(d.pr().Repo, d.pr().Number) {
+			d.confirm = true
+		}
+		return d, nil
 	case tea.WindowSizeMsg:
 		d.width, d.height = m.Width, m.Height
 		if !d.ready {
@@ -166,6 +179,8 @@ func (d *prdetail) selectedCheck() (gh.PRCheck, bool) {
 
 func (d *prdetail) handleKey(m tea.KeyMsg) (Screen, tea.Cmd) {
 	pr := d.pr()
+	confirm := d.confirm
+	d.confirm = false // any key answers the re-run question
 	switch m.String() {
 	case "up", "k":
 		d.checkList.up()
@@ -176,12 +191,18 @@ func (d *prdetail) handleKey(m tea.KeyMsg) (Screen, tea.Cmd) {
 	case "enter":
 		if ck, ok := d.selectedCheck(); ok && ck.RunID > 0 {
 			rd, cmd := newRunDetail(d.client, pr.Repo, ck.RunID)
-			return d, tea.Batch(func() tea.Msg { return pushMsg{screen: rd} }, cmd)
+			// Sequenced: the load must not come back before the screen is pushed.
+			return d, tea.Sequence(func() tea.Msg { return pushMsg{screen: rd} }, cmd)
 		}
 	case "w":
 		if d.reviewPath != "" {
 			rv, cmd := newReviewView(d.reviewPath)
-			return d, tea.Batch(func() tea.Msg { return pushMsg{screen: rv} }, cmd)
+			return d, tea.Sequence(func() tea.Msg { return pushMsg{screen: rv} }, cmd)
+		}
+	case "v":
+		if d.reviewEnabled {
+			row := d.row
+			return d, func() tea.Msg { return reviewRequestMsg{row: row, force: confirm} }
 		}
 	case "o":
 		return d, openPRWebCmd(d.client, pr.Repo, pr.Number)
@@ -237,8 +258,13 @@ func (d *prdetail) topView() string {
 	if dec := decisionShort(pr.ReviewDecision); dec != "" {
 		info = append(info, dec)
 	}
-	info = append(info, "Claude review "+claudeReviewText(d.reviewState))
+	review := claudeReviewText(d.reviewState)
+	if d.running {
+		review = runStyle.Render("…")
+	}
+	info = append(info, "Claude review "+review)
 	b.WriteString(strings.Join(info, " · "))
+	b.WriteString("\n" + footerStyle.Render("Claude workspace: "+workspaceText(d.workspace)))
 	if len(d.row.Reasons) > 0 {
 		b.WriteString("\nneeds you: " + strings.Join(d.row.Reasons, " · "))
 	}
@@ -389,6 +415,15 @@ func reviewStateText(s string) string {
 	return strings.ToLower(cleanLine(s))
 }
 
+// workspaceText says where a review of this PR runs.
+func workspaceText(ws prclaude.Workspace) string {
+	switch ws.Kind {
+	case prclaude.WorkspaceConfigured, prclaude.WorkspaceClone:
+		return string(ws.Kind) + " " + ws.Dir
+	}
+	return "none — no project skills"
+}
+
 func claudeReviewText(s prs.ReviewState) string {
 	switch s {
 	case prs.ReviewCurrent:
@@ -425,9 +460,16 @@ func (d *prdetail) hints() string {
 		h = append(h, "[Enter] run")
 	}
 	h = append(h, "pgup/pgdn scroll")
+	if d.reviewEnabled {
+		h = append(h, "v review with Claude")
+	}
 	if d.reviewPath != "" {
 		h = append(h, "w Claude review")
 	}
 	h = append(h, "o web", "g refresh")
-	return strings.Join(h, "  ·  ")
+	hints := strings.Join(h, "  ·  ")
+	if d.confirm {
+		hints = runStyle.Render(reviewConfirmText) + "\n" + hints
+	}
+	return hints
 }

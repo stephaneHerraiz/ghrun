@@ -16,6 +16,9 @@ import (
 
 var groupStyle = lipgloss.NewStyle().Bold(true)
 
+// reviewConfirmText asks before re-running a review that is up to date.
+const reviewConfirmText = "A review for this head exists — v again to re-run"
+
 // prlist is the multi-repo pull requests screen: the favorites' PRs that
 // concern the viewer, grouped Mine / To review / Recently merged.
 type prlist struct {
@@ -37,6 +40,9 @@ type prlist struct {
 
 	// running marks reviews in progress, keyed by prKey; the App stamps it.
 	running map[string]bool
+	// confirm is the prKey of the row whose up-to-date review v would
+	// re-run: a second v confirms, any other key cancels.
+	confirm string
 
 	width int
 	listScroll
@@ -79,7 +85,6 @@ func (l *prlist) loadCmd() tea.Cmd {
 	}
 	cmds := make([]tea.Cmd, 0, len(l.favs)+1)
 	if l.viewer == "" {
-		l.viewerErr = false
 		cmds = append(cmds, loadViewerCmd(l.client))
 	}
 	days := l.cfg.PRs.MergedWindowDays
@@ -128,6 +133,11 @@ func (l *prlist) Update(msg tea.Msg) (Screen, tea.Cmd) {
 			return l, func() tea.Msg { return errMsg{err: m.err} }
 		}
 		return l, nil
+	case reviewConfirmMsg:
+		if row, ok := l.selected(); ok && prKey(row.PR.Repo, row.PR.Number) == m.key {
+			l.confirm = m.key
+		}
+		return l, nil
 	case tea.WindowSizeMsg:
 		l.width = m.Width
 		return l, nil
@@ -148,13 +158,21 @@ func (l *prlist) selected() (prs.Row, bool) {
 }
 
 func (l *prlist) handleKey(m tea.KeyMsg) (Screen, tea.Cmd) {
+	confirm := l.confirm
+	l.confirm = "" // any key answers the re-run question
 	switch m.String() {
 	case "up", "k":
 		l.up()
 	case "down", "j":
 		l.down(len(l.rows))
 	case "g":
+		l.viewerErr = false
 		return l, l.loadCmd()
+	case "v":
+		if row, ok := l.selected(); ok && l.cfg.Review.IsEnabled() {
+			force := confirm == prKey(row.PR.Repo, row.PR.Number)
+			return l, func() tea.Msg { return reviewRequestMsg{row: row, force: force} }
+		}
 	case "enter":
 		if row, ok := l.selected(); ok {
 			return l, func() tea.Msg { return openPRDetailMsg{row: row} }
@@ -190,12 +208,11 @@ func (l *prlist) rebuild() tea.Cmd {
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Group < rows[j].Group })
 	l.rows = rows
 
+	l.readReviews()
 	var learnErr error
-	l.review = make(map[string]prs.ReviewState, len(rows))
 	l.isLearned = map[string]bool{}
 	for _, row := range rows {
 		k := prKey(row.PR.Repo, row.PR.Number)
-		l.review[k] = l.store.State(row.PR.Repo, row.PR.Number, row.PR.HeadSHA)
 		if row.Group == prs.GroupMerged {
 			_, ok, err := l.learned.Get(row.PR.Repo, row.PR.Number)
 			if err != nil && learnErr == nil {
@@ -218,6 +235,14 @@ func (l *prlist) rebuild() tea.Cmd {
 		return func() tea.Msg { return errMsg{err: fmt.Errorf("reading learned PRs: %w", learnErr)} }
 	}
 	return nil
+}
+
+// readReviews re-reads every row's Claude review state from the store.
+func (l *prlist) readReviews() {
+	l.review = make(map[string]prs.ReviewState, len(l.rows))
+	for _, row := range l.rows {
+		l.review[prKey(row.PR.Repo, row.PR.Number)] = l.store.State(row.PR.Repo, row.PR.Number, row.PR.HeadSHA)
+	}
 }
 
 // prLayout holds the column widths of the PR table; a zero width drops the
@@ -319,7 +344,14 @@ func (l *prlist) View() string {
 	if row, ok := l.selected(); ok && len(row.Reasons) > 0 {
 		fmt.Fprintln(&b, "\nneeds you: "+strings.Join(row.Reasons, " · "))
 	}
-	b.WriteString("\n[Enter] detail  ·  o web  ·  g refresh")
+	if l.confirm != "" {
+		b.WriteString("\n" + runStyle.Render(reviewConfirmText) + "\n")
+	}
+	review := ""
+	if l.cfg.Review.IsEnabled() {
+		review = "  ·  v review with Claude"
+	}
+	b.WriteString("\n[Enter] detail" + review + "  ·  o web  ·  g refresh")
 	return b.String()
 }
 

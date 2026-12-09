@@ -216,12 +216,20 @@ func TestPRListLoadsViewerAndEveryFavorite(t *testing.T) {
 	}
 }
 
-// runBatch executes a (possibly batched) command and collects its messages.
+// runBatch executes a (possibly batched or sequenced) command and collects
+// its messages.
 func runBatch(cmd tea.Cmd) []tea.Msg {
 	if cmd == nil {
 		return nil
 	}
 	msg := cmd()
+	if cmds, ok := sequenceCmds(msg); ok {
+		var out []tea.Msg
+		for _, c := range cmds {
+			out = append(out, runBatch(c)...)
+		}
+		return out
+	}
 	if b, ok := msg.(tea.BatchMsg); ok {
 		var out []tea.Msg
 		for _, c := range b {
