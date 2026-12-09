@@ -225,12 +225,14 @@ func TestResolveChatCacheDirHonorsXDG(t *testing.T) {
 	}
 }
 
+const defaultReviewPrompt = "Review the pull request {url} for correctness bugs. Read it with gh pr view/diff. Report findings as a markdown list; do not post anything."
+
 func TestDefaultPRSections(t *testing.T) {
 	d := Default()
 	if d.PRs.RefreshIntervalSeconds != 60 || d.PRs.MergedWindowDays != 30 || !d.PRs.Drafts() {
 		t.Errorf("PRs defaults: %+v", d.PRs)
 	}
-	if d.Review.ClaudeCmd != "claude" || d.Review.Prompt != "/code-review {url}" {
+	if d.Review.ClaudeCmd != "claude" || d.Review.Prompt != defaultReviewPrompt {
 		t.Errorf("Review defaults: %+v", d.Review)
 	}
 	if d.Learn.ClaudeCmd != "claude" {
@@ -251,7 +253,7 @@ func TestLoadOldConfigGetsPRDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.PRs.RefreshIntervalSeconds != 60 || c.PRs.MergedWindowDays != 30 || !c.PRs.Drafts() ||
-		c.Review.ClaudeCmd != "claude" || c.Review.Prompt != "/code-review {url}" ||
+		c.Review.ClaudeCmd != "claude" || c.Review.Prompt != defaultReviewPrompt ||
 		c.Learn.ClaudeCmd != "claude" || !c.PRs.IsEnabled() || !c.Review.IsEnabled() || !c.Learn.IsEnabled() {
 		t.Errorf("defaults not applied: %+v %+v %+v", c.PRs, c.Review, c.Learn)
 	}

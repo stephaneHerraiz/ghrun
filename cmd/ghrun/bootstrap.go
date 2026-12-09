@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -50,6 +51,15 @@ func run() error {
 	}
 	if dir, err := config.ResolveChatCacheDir(); err == nil {
 		app = app.WithChatCacheDir(dir)
+	}
+	// Cancelled once the program exits, so running Claude reviews are killed.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if cfg.PRs.IsEnabled() {
+		// Like the chat cache dir: no resolvable cache dir leaves P unavailable.
+		if store, learned, stateDir, err := buildPRs(cfg); err == nil {
+			app = app.WithPRs(store, learned, stateDir, ctx)
+		}
 	}
 	_, err = tea.NewProgram(app, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	return err

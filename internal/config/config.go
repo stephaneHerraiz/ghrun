@@ -118,7 +118,10 @@ func Default() Config {
 		},
 		Review: ReviewConfig{
 			ClaudeCmd: "claude",
-			Prompt:    "/code-review {url}",
+			// A built-in prompt, not a skill: the review runs with --restricted,
+			// which loads neither the workspace's CLAUDE.md nor its skills.
+			Prompt: "Review the pull request {url} for correctness bugs. Read it with gh pr view/diff. " +
+				"Report findings as a markdown list; do not post anything.",
 		},
 		Learn: LearnConfig{ClaudeCmd: "claude"},
 	}
