@@ -8,19 +8,45 @@ import (
 	"time"
 )
 
+// GitHub prices a GraphQL query by the nodes it may return: every nested
+// connection costs one request per parent node, 100 requests = 1 point, out
+// of 5000 points an hour shared with the user's own gh. Measured with
+// rateLimit(dryRun:true){cost} on cli/cli: prsQuery 2, threadAuthorsQuery 1
+// (up to 100 threads), prQuery 1.
+
+// prFields is every field a row needs, review threads' last authors included.
+// A comments(last:1) under reviewThreads(first:100) is 100 requests per PR,
+// which is why the list reads them only where they matter (threadAuthorsQuery).
 const prFields = `number title url isDraft state author{login} headRefOid mergedAt updatedAt reviewDecision
 commits(last:1){nodes{commit{statusCheckRollup{state}}}}
 reviewRequests(first:20){nodes{requestedReviewer{__typename ... on User{login}}}}
 reviews(last:30){nodes{author{login} state submittedAt commit{oid}}}
 reviewThreads(first:100){nodes{isResolved comments(last:1){nodes{author{__typename login}}}}}`
 
-const prsQuery = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){
-open: pullRequests(states:OPEN, first:50, orderBy:{field:UPDATED_AT, direction:DESC}){nodes{` + prFields + `}}
-merged: pullRequests(states:MERGED, first:30, orderBy:{field:UPDATED_AT, direction:DESC}){nodes{` + prFields + `}}
+// openFields lists an open PR's review threads without their comments.
+const openFields = `number title url isDraft state author{login} headRefOid mergedAt updatedAt reviewDecision
+commits(last:1){nodes{commit{statusCheckRollup{state}}}}
+reviewRequests(first:20){nodes{requestedReviewer{__typename ... on User{login}}}}
+reviews(last:30){nodes{author{login} state submittedAt commit{oid}}}
+reviewThreads(first:100){nodes{id isResolved}}`
+
+// mergedFields is what classifies a merged PR: its author and reviews.
+const mergedFields = `number title url isDraft state author{login} headRefOid mergedAt updatedAt reviewDecision
+reviews(last:30){nodes{author{login} state submittedAt commit{oid}}}`
+
+const prsQuery = `query($owner:String!,$name:String!){viewer{login} repository(owner:$owner,name:$name){
+open: pullRequests(states:OPEN, first:50, orderBy:{field:UPDATED_AT, direction:DESC}){nodes{` + openFields + `}}
+merged: pullRequests(states:MERGED, first:30, orderBy:{field:UPDATED_AT, direction:DESC}){nodes{` + mergedFields + `}}
 }}`
 
-// prQuery reads one pull request, with every field of prFields: about one
-// point of the GraphQL budget.
+// threadAuthorsQuery reads the last comment's author of review threads by id;
+// nodes(ids:) takes at most maxNodeIDs ids.
+const threadAuthorsQuery = `query($ids:[ID!]!){nodes(ids:$ids){... on PullRequestReviewThread{
+id comments(last:1){nodes{author{__typename login}}}}}}`
+
+const maxNodeIDs = 100
+
+// prQuery reads one pull request with every field of prFields.
 const prQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){
 pullRequest(number:$number){` + prFields + `}}}`
 
@@ -67,18 +93,30 @@ type jsonPR struct {
 		} `json:"nodes"`
 	} `json:"reviews"`
 	ReviewThreads struct {
-		Nodes []struct {
-			IsResolved bool `json:"isResolved"`
-			Comments   struct {
-				Nodes []struct {
-					Author *struct {
-						Typename string `json:"__typename"`
-						Login    string `json:"login"`
-					} `json:"author"`
-				} `json:"nodes"`
-			} `json:"comments"`
-		} `json:"nodes"`
+		Nodes []jsonThread `json:"nodes"`
 	} `json:"reviewThreads"`
+}
+
+// jsonThread is a review thread: id and isResolved in the list, the last
+// comment in prQuery and threadAuthorsQuery.
+type jsonThread struct {
+	ID         string `json:"id"`
+	IsResolved bool   `json:"isResolved"`
+	Comments   struct {
+		Nodes []struct {
+			Author *jsonActor `json:"author"`
+		} `json:"nodes"`
+	} `json:"comments"`
+}
+
+// lastAuthor returns the login of the thread's last comment and whether it is
+// a bot; "" when there is none.
+func (t jsonThread) lastAuthor() (string, bool) {
+	if len(t.Comments.Nodes) == 0 || t.Comments.Nodes[0].Author == nil {
+		return "", false
+	}
+	a := t.Comments.Nodes[0].Author
+	return a.Login, a.Typename == "Bot"
 }
 
 func (j jsonPR) toPR(repo RepoRef) PR {
@@ -118,12 +156,7 @@ func (j jsonPR) toPR(repo RepoRef) PR {
 	}
 	for _, n := range j.ReviewThreads.Nodes {
 		t := PRThreadSummary{Resolved: n.IsResolved}
-		if len(n.Comments.Nodes) > 0 {
-			if a := n.Comments.Nodes[0].Author; a != nil {
-				t.LastAuthor = a.Login
-				t.LastAuthorIsBot = a.Typename == "Bot"
-			}
-		}
+		t.LastAuthor, t.LastAuthorIsBot = n.lastAuthor()
 		p.Threads = append(p.Threads, t)
 	}
 	return p
@@ -165,7 +198,9 @@ func (c *Client) GetPR(repo RepoRef, number int) (PR, error) {
 }
 
 // ListPRs returns open PRs and recently merged ones (mergedAt >= mergedSince)
-// of repo, using a single GraphQL call.
+// of repo. Review threads are only filled for the viewer's own open PRs, the
+// only ones whose unanswered threads need the viewer: one list query, plus one
+// query for the last authors of their unresolved threads when there are any.
 func (c *Client) ListPRs(repo RepoRef, mergedSince time.Time) ([]PR, error) {
 	out, err := c.graphql("ListPRs", prsQuery,
 		"-F", "owner="+repo.Owner,
@@ -175,6 +210,7 @@ func (c *Client) ListPRs(repo RepoRef, mergedSince time.Time) ([]PR, error) {
 	}
 	var resp struct {
 		Data struct {
+			Viewer     jsonLogin `json:"viewer"`
 			Repository struct {
 				Open   struct{ Nodes []jsonPR } `json:"open"`
 				Merged struct{ Nodes []jsonPR } `json:"merged"`
@@ -184,9 +220,37 @@ func (c *Client) ListPRs(repo RepoRef, mergedSince time.Time) ([]PR, error) {
 	if err := json.Unmarshal(out, &resp); err != nil {
 		return nil, fmt.Errorf("parsing pull requests: %w", err)
 	}
+	viewer := resp.Data.Viewer.Login
+
 	var prs []PR
+	var unresolved []string // thread ids on the viewer's own open PRs
 	for _, j := range resp.Data.Repository.Open.Nodes {
-		prs = append(prs, j.toPR(repo))
+		p := j.toPR(repo)
+		p.Threads = nil
+		if viewer != "" && p.Author == viewer {
+			for _, t := range j.ReviewThreads.Nodes {
+				if !t.IsResolved {
+					unresolved = append(unresolved, t.ID)
+				}
+			}
+		}
+		prs = append(prs, p)
+	}
+	authors, err := c.threadAuthors(unresolved)
+	if err != nil {
+		return nil, err
+	}
+	for i, j := range resp.Data.Repository.Open.Nodes {
+		if viewer == "" || prs[i].Author != viewer {
+			continue
+		}
+		for _, t := range j.ReviewThreads.Nodes {
+			if t.IsResolved {
+				prs[i].Threads = append(prs[i].Threads, PRThreadSummary{Resolved: true})
+				continue
+			}
+			prs[i].Threads = append(prs[i].Threads, authors[t.ID])
+		}
 	}
 	for _, j := range resp.Data.Repository.Merged.Nodes {
 		p := j.toPR(repo)
@@ -196,4 +260,39 @@ func (c *Client) ListPRs(repo RepoRef, mergedSince time.Time) ([]PR, error) {
 		prs = append(prs, p)
 	}
 	return prs, nil
+}
+
+// threadAuthors returns, by thread id, the unresolved summary of each thread
+// with its last comment's author, maxNodeIDs ids per query.
+func (c *Client) threadAuthors(ids []string) (map[string]PRThreadSummary, error) {
+	got := map[string]PRThreadSummary{}
+	for len(ids) > 0 {
+		n := min(len(ids), maxNodeIDs)
+		args := make([]string, 0, 2*n)
+		for _, id := range ids[:n] {
+			args = append(args, "-f", "ids[]="+id)
+		}
+		ids = ids[n:]
+		out, err := c.graphql("ListPRs threads", threadAuthorsQuery, args...)
+		if err != nil {
+			return nil, err
+		}
+		var resp struct {
+			Data struct {
+				Nodes []*jsonThread `json:"nodes"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(out, &resp); err != nil {
+			return nil, fmt.Errorf("parsing review threads: %w", err)
+		}
+		for _, t := range resp.Data.Nodes {
+			if t == nil {
+				continue
+			}
+			s := PRThreadSummary{}
+			s.LastAuthor, s.LastAuthorIsBot = t.lastAuthor()
+			got[t.ID] = s
+		}
+	}
+	return got, nil
 }

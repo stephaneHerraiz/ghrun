@@ -281,12 +281,13 @@ UI).
   where you were. Works on any run, not only failed ones.
 - **Pull requests (`P`)**: for each favorite repo, one GraphQL call lists the
   open PRs and those merged within `prs.mergedWindowDays`, refreshed every
-  `prs.refreshIntervalSeconds`. A PR **needs you** when, as its author, CI
+  `prs.refreshIntervalSeconds` (see [the GraphQL cost](#how-ghrun-talks-to-github)). A PR **needs you** when, as its author, CI
   fails, a human thread is unanswered or changes were requested; as a reviewer,
   when your review is requested or you requested changes and commits were
   pushed since. Drafts are dimmed (hidden with `prs.includeDrafts: false`).
   An *unanswered thread* is an unresolved inline thread whose last comment is
-  not from the PR author.
+  not from the PR author; the list counts them (`💬`) on your own open PRs
+  only, the PR detail shows the threads of any PR.
 - **Claude review (`v`)**: runs `claude -p` with `review.prompt`, headless and
   read-only (see [Safety](#safety-of-the-claude-review)), in the repo's Claude
   workspace, whose `CLAUDE.md` and skills it reads as review criteria. The output is stored per head commit under
@@ -465,7 +466,7 @@ ghrun invents nothing: it wraps the `gh` CLI (and its API). Overview:
 | Logs | `gh run view {id} --log` / `--log-failed` |
 | rerun / rerun-failed / cancel | `gh run rerun {id}` / `--failed` / `gh run cancel {id}` |
 | Open web | `gh run view {id} --web` |
-| Pull requests of a repo (open + recently merged) | `gh api graphql` (`ListPRs`, one call per favorite repo) |
+| Pull requests of a repo (open + recently merged) | `gh api graphql` (`ListPRs`, one call per favorite repo, plus one when your own open PRs have unresolved threads) |
 | One pull request (its detail's header, refreshed) | `gh api graphql` (`GetPR`, one call per refresh) |
 | Authenticated login (PR grouping) | `gh api user` |
 | PR checks | `gh pr checks {n} -R {o}/{r} --json name,state,link,workflow` |
@@ -473,6 +474,21 @@ ghrun invents nothing: it wraps the `gh` CLI (and its API). Overview:
 | PR diff (chat context) | `gh pr diff {n} -R {o}/{r}` |
 | A commit's diff (learn context) | `gh api repos/{o}/{r}/commits/{sha}` with `Accept: application/vnd.github.diff` |
 | Open a PR in the browser | `gh pr view {n} -R {o}/{r} --web` |
+
+GraphQL calls draw on a budget of 5000 points an hour, shared with your own
+`gh` use. GitHub prices a query by the nodes it may return, so ghrun keeps
+each one small. Measured with `rateLimit(dryRun:true){cost}` on `cli/cli`:
+
+| Query | Cost (points) | When |
+|---|---|---|
+| `ListPRs` list: 50 open + 30 merged PRs, threads without comments | 2 | per favorite, every `prs.refreshIntervalSeconds` on the PR list |
+| `ListPRs` thread authors: last comment of each unresolved thread of your own open PRs (`nodes(ids:)`, 100 per query) | 1 | after the list, only when there are such threads |
+| `GetPR`: one pull request (PR detail header) | 1 | every `prs.refreshIntervalSeconds` on the PR detail |
+| `PRFeedback`: one pull request's reviews, threads, conversation, commits | 1 | with `GetPR` on the PR detail, and for chat/learn |
+
+So the PR list costs at most 3 points per favorite and refresh: with the
+default 60 s interval, about 180 points an hour per favorite. Before, one
+list query cost 83 points.
 
 For pull requests, ghrun only **reads**: it never comments, reviews, merges or
 resolves threads.

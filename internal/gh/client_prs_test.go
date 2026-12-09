@@ -1,13 +1,14 @@
 package gh
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-const prsFixture = `{"data":{"repository":{
+const prsFixture = `{"data":{"viewer":{"login":"me"},"repository":{
 "open":{"nodes":[{
   "number":1,"title":"Open one","url":"https://github.com/o/r/pull/1","isDraft":true,"state":"OPEN",
   "author":{"login":"bob"},"headRefOid":"abc123","mergedAt":null,"updatedAt":"2026-12-08T10:00:00Z",
@@ -16,15 +17,13 @@ const prsFixture = `{"data":{"repository":{
   "reviewRequests":{"nodes":[{"requestedReviewer":{"__typename":"User","login":"me"}},{"requestedReviewer":{"__typename":"Team"}}]},
   "reviews":{"nodes":[{"author":{"login":"alice"},"state":"COMMENTED","submittedAt":"2026-12-07T12:00:00Z","commit":{"oid":"abc123"}},
                       {"author":{"login":"carol"},"state":"APPROVED","submittedAt":"2026-12-07T13:00:00Z","commit":null}]},
-  "reviewThreads":{"nodes":[{"isResolved":false,"comments":{"nodes":[{"author":{"__typename":"User","login":"alice"}}]}}]}
+  "reviewThreads":{"nodes":[{"id":"BOB1","isResolved":false}]}
 }]},
 "merged":{"nodes":[
  {"number":2,"title":"Merged recent","url":"u2","isDraft":false,"state":"MERGED","author":{"login":"bob"},"headRefOid":"def",
-  "mergedAt":"2026-12-05T10:00:00Z","updatedAt":"2026-12-05T10:00:00Z","reviewDecision":"APPROVED",
-  "commits":{"nodes":[]},"reviewRequests":{"nodes":[]},"reviews":{"nodes":[]},"reviewThreads":{"nodes":[]}},
+  "mergedAt":"2026-12-05T10:00:00Z","updatedAt":"2026-12-05T10:00:00Z","reviewDecision":"APPROVED","reviews":{"nodes":[]}},
  {"number":3,"title":"Merged old","url":"u3","isDraft":false,"state":"MERGED","author":{"login":"bob"},"headRefOid":"ghi",
-  "mergedAt":"2026-10-20T10:00:00Z","updatedAt":"2026-10-20T10:00:00Z","reviewDecision":null,
-  "commits":{"nodes":[]},"reviewRequests":{"nodes":[]},"reviews":{"nodes":[]},"reviewThreads":{"nodes":[]}}
+  "mergedAt":"2026-10-20T10:00:00Z","updatedAt":"2026-10-20T10:00:00Z","reviewDecision":null,"reviews":{"nodes":[]}}
 ]}}}}`
 
 var prsSince = time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC)
@@ -48,11 +47,12 @@ func TestListPRsParsesOpenAndMerged(t *testing.T) {
 	if !slices.Equal(p.RequestedReviewers, []string{"me"}) {
 		t.Errorf("reviewers: %v", p.RequestedReviewers)
 	}
-	if len(p.Threads) != 1 || p.Threads[0].Resolved || p.Threads[0].LastAuthor != "alice" {
-		t.Errorf("threads: %+v", p.Threads)
-	}
 	if len(p.Reviews) != 2 || p.Reviews[0].CommitOID != "abc123" || p.Reviews[1].CommitOID != "" || p.Reviews[1].State != "APPROVED" {
 		t.Errorf("reviews: %+v", p.Reviews)
+	}
+	// Someone else's PR: its threads' last authors are not read, so it has none.
+	if p.Threads != nil {
+		t.Errorf("threads of another author's PR: %+v", p.Threads)
 	}
 	if prs[1].Number != 2 || prs[1].State != "MERGED" || prs[1].MergedAt.IsZero() {
 		t.Errorf("merged: %+v", prs[1])
@@ -79,28 +79,72 @@ func TestListPRsSingleGraphQLCall(t *testing.T) {
 	}
 }
 
-func prFixtureWith(commits, thread string) string {
-	return `{"data":{"repository":{"open":{"nodes":[{"number":1,"state":"OPEN","author":null,
-"commits":{"nodes":[` + commits + `]},"reviewRequests":{"nodes":[]},"reviews":{"nodes":[]},
-"reviewThreads":{"nodes":[` + thread + `]}}]},"merged":{"nodes":[]}}}}`
+// ownPRFixture is a list holding one open PR of the viewer with the given
+// review threads ({"id":…,"isResolved":…}).
+func ownPRFixture(threads string) string {
+	return `{"data":{"viewer":{"login":"me"},"repository":{"open":{"nodes":[{"number":4,"state":"OPEN",
+"author":{"login":"me"},"commits":{"nodes":[{"commit":{"statusCheckRollup":null}}]},"reviewRequests":{"nodes":[]},
+"reviews":{"nodes":[]},"reviewThreads":{"nodes":[` + threads + `]}}]},"merged":{"nodes":[]}}}}`
 }
 
-func TestListPRsBotThreadAuthor(t *testing.T) {
-	thread := `{"isResolved":true,"comments":{"nodes":[{"author":{"__typename":"Bot","login":"copilot"}}]}}`
-	fake := (&fakeRunner{}).push(prFixtureWith("", thread), nil)
+func TestListPRsReadsThreadAuthorsOfOwnOpenPRs(t *testing.T) {
+	list := ownPRFixture(`{"id":"T1","isResolved":false},{"id":"T2","isResolved":true},{"id":"T3","isResolved":false}`)
+	authors := `{"data":{"nodes":[
+{"id":"T1","comments":{"nodes":[{"author":{"__typename":"User","login":"alice"}}]}},
+{"id":"T3","comments":{"nodes":[{"author":{"__typename":"Bot","login":"copilot"}}]}}]}}`
+	fake := (&fakeRunner{}).push(list, nil).push(authors, nil)
 	prs, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince)
 	if err != nil {
 		t.Fatal(err)
 	}
-	th := prs[0].Threads[0]
-	if !th.LastAuthorIsBot || th.LastAuthor != "copilot" || !th.Resolved {
-		t.Errorf("thread: %+v", th)
+	if len(fake.calls) != 2 {
+		t.Fatalf("calls: %d", len(fake.calls))
+	}
+	// Only the unresolved threads' last authors are asked for.
+	c := fake.calls[1]
+	if !slices.Contains(c, "ids[]=T1") || !slices.Contains(c, "ids[]=T3") || slices.Contains(c, "ids[]=T2") {
+		t.Errorf("thread ids: %v", c)
+	}
+	th := prs[0].Threads
+	if len(th) != 3 {
+		t.Fatalf("threads: %+v", th)
+	}
+	byAuthor := map[string]PRThreadSummary{}
+	for _, x := range th {
+		byAuthor[x.LastAuthor] = x
+	}
+	if a := byAuthor["alice"]; a.Resolved || a.LastAuthorIsBot {
+		t.Errorf("alice's thread: %+v", a)
+	}
+	if b := byAuthor["copilot"]; b.Resolved || !b.LastAuthorIsBot {
+		t.Errorf("bot thread: %+v", b)
+	}
+	if r := byAuthor[""]; !r.Resolved {
+		t.Errorf("the resolved thread: %+v", r)
+	}
+}
+
+func TestListPRsSkipsThreadAuthorsWhenAllResolved(t *testing.T) {
+	fake := (&fakeRunner{}).push(ownPRFixture(`{"id":"T2","isResolved":true}`), nil)
+	prs, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.calls) != 1 || len(prs[0].Threads) != 1 || !prs[0].Threads[0].Resolved {
+		t.Fatalf("calls %d, threads %+v", len(fake.calls), prs[0].Threads)
+	}
+}
+
+func TestListPRsThreadAuthorsErrorFails(t *testing.T) {
+	fake := (&fakeRunner{}).push(ownPRFixture(`{"id":"T1","isResolved":false}`), nil).
+		push("", errors.New("gh api graphql: exit status 1: boom"))
+	if _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince); err == nil {
+		t.Fatal("want an error")
 	}
 }
 
 func TestListPRsNoChecks(t *testing.T) {
-	commits := `{"commit":{"statusCheckRollup":null}}`
-	fake := (&fakeRunner{}).push(prFixtureWith(commits, ""), nil)
+	fake := (&fakeRunner{}).push(ownPRFixture(""), nil)
 	prs, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince)
 	if err != nil {
 		t.Fatal(err)
