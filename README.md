@@ -294,7 +294,7 @@ UI).
   `~/.cache/ghrun/reviews/<owner>/<name>/<number>/<headSHA>.md` with a metadata
   sidecar; the row shows `✓` when the review matches the current head,
   `stale` when the PR moved on. Several reviews can run at once; quitting ghrun
-  stops them. Nothing is ever posted to GitHub.
+  stops them, with every command they started. Nothing is ever posted to GitHub.
 - **Chat about a PR (`c`)**: like the run chat, writes the PR's diff, human
   feedback and Claude review to `~/.cache/ghrun/prs/chat/…` and hands the
   terminal to interactive `claude` in the repo's Claude workspace.

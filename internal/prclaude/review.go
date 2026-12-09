@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/stephaneHerraiz/ghrun/internal/gh"
@@ -74,9 +75,11 @@ func ReviewArgs(prompt string) []string {
 }
 
 // ReviewCommand builds the headless review command. It runs in the workspace,
-// or in tmpDir when there is none. Cancelling ctx kills the process.
+// or in tmpDir when there is none. Cancelling ctx kills the process and,
+// where supported, every process it started.
 func ReviewCommand(ctx context.Context, claudeCmd string, ws Workspace, tmpDir, prompt string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, claudeCmd, ReviewArgs(prompt)...)
+	ownProcessGroup(cmd)
 	cmd.WaitDelay = 5 * time.Second // grandchildren holding the pipe must not hang Wait
 	cmd.Dir = ws.Dir
 	if ws.Kind == WorkspaceNone {
@@ -85,10 +88,29 @@ func ReviewCommand(ctx context.Context, claudeCmd string, ws Workspace, tmpDir, 
 	return cmd
 }
 
+// activeReviews counts the reviews RunReview is running.
+var activeReviews atomic.Int32
+
+// WaitReviews waits up to timeout for every running review to end (their
+// context cancelled, they still save their output); it reports whether they
+// all did.
+func WaitReviews(timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for activeReviews.Load() > 0 {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return true
+}
+
 // RunReview runs the review and stores its combined output. A non-zero exit
 // is recorded in the returned meta, not returned as an error; an error means
 // the process could not start or the result could not be saved.
 func RunReview(ctx context.Context, claudeCmd string, ws Workspace, tmpDir string, cfgPrompt string, t Target, store prs.ReviewStore) (prs.ReviewMeta, error) {
+	activeReviews.Add(1)
+	defer activeReviews.Add(-1)
 	if ws.Kind == WorkspaceNone {
 		if err := os.MkdirAll(tmpDir, 0o755); err != nil {
 			return prs.ReviewMeta{}, err
