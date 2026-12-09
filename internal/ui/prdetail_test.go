@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stephaneHerraiz/ghrun/internal/gh"
 	"github.com/stephaneHerraiz/ghrun/internal/prs"
 )
@@ -50,6 +51,19 @@ func key(s string) tea.KeyMsg {
 		return tea.KeyMsg{Type: tea.KeyDown}
 	}
 	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+}
+
+func TestPRDetailErrorLinesFitTheWidth(t *testing.T) {
+	d := newTestPRDetail(t, &fakePRDetailClient{}, prs.ReviewStore{Dir: t.TempDir()})
+	long := errorString("gh pr checks: exit status 1: " + strings.Repeat("y", 300))
+	s := feed(t, d, tea.WindowSizeMsg{Width: 60, Height: 40},
+		prChecksLoadedMsg{repo: repoA, number: 12, err: long},
+		prFeedbackLoadedMsg{repo: repoA, number: 12, err: long})
+	for _, ln := range strings.Split(s.View(), "\n") {
+		if strings.Contains(ln, "could not load") && ansi.StringWidth(ln) > 60 {
+			t.Errorf("error line is %d wide, screen is 60: %q", ansi.StringWidth(ln), ln)
+		}
+	}
 }
 
 func TestPRDetailRendersThreadsState(t *testing.T) {

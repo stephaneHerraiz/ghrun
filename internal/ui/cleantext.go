@@ -30,3 +30,13 @@ func cleanText(s string) string {
 func cleanLine(s string) string {
 	return strings.ReplaceAll(cleanText(s), "\n", " ")
 }
+
+// fitLine is cleanLine cut to w cells with an ellipsis; w <= 0 (width not
+// known yet) leaves it whole.
+func fitLine(s string, w int) string {
+	s = cleanLine(s)
+	if w > 0 {
+		s = ansi.Truncate(s, w, "…")
+	}
+	return s
+}

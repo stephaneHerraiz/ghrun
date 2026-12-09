@@ -665,10 +665,10 @@ func (a App) footer() string {
 	}
 	var banner string
 	if a.noteText != "" {
-		banner += okStyle.Render(a.noteText) + "\n"
+		banner += okStyle.Render(fitLine(a.noteText, a.width)) + "\n"
 	}
 	if a.errText != "" {
-		banner += errStyle.Render("⚠ "+a.errText) + "\n"
+		banner += errStyle.Render(fitLine("⚠ "+a.errText, a.width)) + "\n"
 	}
 	return banner + footerStyle.Render(keys)
 }

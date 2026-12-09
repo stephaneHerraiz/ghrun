@@ -342,7 +342,7 @@ func (d *prdetail) topView() string {
 
 	b.WriteString("\n\n" + groupStyle.Render("Checks") + "\n")
 	if d.checksErr != "" {
-		b.WriteString(errStyle.Render("⚠ could not load checks: "+cleanLine(d.checksErr)) + "\n")
+		b.WriteString(errStyle.Render(fitLine("⚠ could not load checks: "+d.checksErr, d.width)) + "\n")
 	}
 	switch {
 	case !d.checksLoaded && d.checksErr != "":
@@ -383,7 +383,7 @@ func (d *prdetail) checkLine(ck gh.PRCheck, selected bool) string {
 func (d *prdetail) activityView() string {
 	var b strings.Builder
 	if d.feedbackErr != "" {
-		b.WriteString(errStyle.Render("⚠ could not load the review activity: "+cleanLine(d.feedbackErr)) + "\n")
+		b.WriteString(errStyle.Render(fitLine("⚠ could not load the review activity: "+d.feedbackErr, d.width)) + "\n")
 	}
 	if !d.feedbackOK {
 		if b.Len() == 0 {

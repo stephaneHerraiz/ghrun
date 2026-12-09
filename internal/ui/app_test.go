@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stephaneHerraiz/ghrun/internal/config"
 	"github.com/stephaneHerraiz/ghrun/internal/explain"
 	"github.com/stephaneHerraiz/ghrun/internal/gh"
@@ -74,6 +75,21 @@ func TestErrMsgSetsFooterError(t *testing.T) {
 	got := model.(App)
 	if !strings.Contains(got.View(), "boom") {
 		t.Fatalf("view missing error; view=\n%s", got.View())
+	}
+}
+
+func TestFooterErrorIsOneCleanLineWithinWidth(t *testing.T) {
+	a := newTestApp()
+	a.push(stubScreen{"root"})
+	long := "gh api graphql: exit status 1: \x1b[31mred\x1b[0m\nsecond line " + strings.Repeat("x", 200)
+	model, _ := a.Update(errMsg{err: errorString(long)})
+	footer := model.(App).footer()
+	errLine := strings.Split(footer, "\n")[0]
+	if strings.Contains(errLine, "\x1b[31m") || !strings.Contains(errLine, "red second line") {
+		t.Errorf("error line not cleaned: %q", errLine)
+	}
+	if w := ansi.StringWidth(errLine); w > 80 {
+		t.Errorf("error line is %d wide, terminal is 80: %q", w, errLine)
 	}
 }
 

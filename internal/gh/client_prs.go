@@ -137,8 +137,7 @@ func (c *Client) ViewerLogin() (string, error) {
 // ListPRs returns open PRs and recently merged ones (mergedAt >= mergedSince)
 // of repo, using a single GraphQL call.
 func (c *Client) ListPRs(repo RepoRef, mergedSince time.Time) ([]PR, error) {
-	out, err := c.run.Exec("api", "graphql",
-		"-f", "query="+prsQuery,
+	out, err := c.graphql("ListPRs", prsQuery,
 		"-F", "owner="+repo.Owner,
 		"-F", "name="+repo.Name)
 	if err != nil {

@@ -67,8 +67,7 @@ func toComment(a *jsonActor, body string, at time.Time) Comment {
 // PRFeedback fetches reviews, review threads, conversation and commits of a
 // pull request in a single GraphQL call.
 func (c *Client) PRFeedback(repo RepoRef, number int) (PRFeedback, error) {
-	out, err := c.run.Exec("api", "graphql",
-		"-f", "query="+feedbackQuery,
+	out, err := c.graphql("PRFeedback", feedbackQuery,
 		"-F", "owner="+repo.Owner,
 		"-F", "name="+repo.Name,
 		"-F", "number="+strconv.Itoa(number))
