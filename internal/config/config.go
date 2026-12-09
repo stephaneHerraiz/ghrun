@@ -19,6 +19,9 @@ type Config struct {
 	Favorites              []string      `yaml:"favorites"`    // "owner/name"
 	Explain                ExplainConfig `yaml:"explain"`
 	Chat                   ChatConfig    `yaml:"chat"`
+	PRs                    PRsConfig     `yaml:"prs"`
+	Review                 ReviewConfig  `yaml:"review"`
+	Learn                  LearnConfig   `yaml:"learn"`
 }
 
 // ExplainConfig configures the run-failure explanation feature (local RAG +
@@ -53,6 +56,42 @@ type ChatConfig struct {
 // existing config files without a chat section get the feature.
 func (c ChatConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
 
+// PRsConfig configures the pull-request tracking area.
+type PRsConfig struct {
+	Enabled                *bool             `yaml:"enabled,omitempty"` // nil means enabled
+	RefreshIntervalSeconds int               `yaml:"refreshIntervalSeconds"`
+	IncludeDrafts          *bool             `yaml:"includeDrafts,omitempty"` // nil means true
+	MergedWindowDays       int               `yaml:"mergedWindowDays"`
+	Workspaces             map[string]string `yaml:"workspaces,omitempty"` // "owner/name" -> local workspace path
+}
+
+// IsEnabled reports whether the PR area is on (unset means enabled).
+func (p PRsConfig) IsEnabled() bool { return p.Enabled == nil || *p.Enabled }
+
+// Drafts reports whether draft PRs are listed (unset means true).
+func (p PRsConfig) Drafts() bool { return p.IncludeDrafts == nil || *p.IncludeDrafts }
+
+// ReviewConfig configures the headless read-only Claude review of a PR.
+type ReviewConfig struct {
+	Enabled   *bool  `yaml:"enabled,omitempty"` // nil means enabled
+	ClaudeCmd string `yaml:"claudeCmd"`
+	Prompt    string `yaml:"prompt"`    // placeholders: {url} {repo} {number} {headSHA}
+	StorePath string `yaml:"storePath"` // empty: <cache dir>/ghrun/reviews
+}
+
+// IsEnabled reports whether review is on (unset means enabled).
+func (r ReviewConfig) IsEnabled() bool { return r.Enabled == nil || *r.Enabled }
+
+// LearnConfig configures learning from human PR reviews.
+type LearnConfig struct {
+	Enabled       *bool    `yaml:"enabled,omitempty"` // nil means enabled
+	ClaudeCmd     string   `yaml:"claudeCmd"`
+	IgnoreAuthors []string `yaml:"ignoreAuthors,omitempty"`
+}
+
+// IsEnabled reports whether learning is on (unset means enabled).
+func (l LearnConfig) IsEnabled() bool { return l.Enabled == nil || *l.Enabled }
+
 // Default returns the baseline configuration.
 func Default() Config {
 	return Config{
@@ -72,6 +111,19 @@ func Default() Config {
 			ClaudeCmd:  "claude",
 			CloneRoots: []string{"~/dev"},
 		},
+		PRs: PRsConfig{
+			RefreshIntervalSeconds: 60,
+			MergedWindowDays:       30,
+			Workspaces:             map[string]string{},
+		},
+		Review: ReviewConfig{
+			ClaudeCmd: "claude",
+			// A built-in prompt, not a skill: the review runs with --restricted,
+			// which loads neither the workspace's CLAUDE.md nor its skills.
+			Prompt: "Review the pull request {url} for correctness bugs. Read it with gh pr view/diff. " +
+				"Report findings as a markdown list; do not post anything.",
+		},
+		Learn: LearnConfig{ClaudeCmd: "claude"},
 	}
 }
 
@@ -113,6 +165,24 @@ func applyDefaults(c Config) Config {
 	}
 	if len(c.Chat.CloneRoots) == 0 {
 		c.Chat.CloneRoots = d.Chat.CloneRoots
+	}
+	if c.PRs.RefreshIntervalSeconds == 0 {
+		c.PRs.RefreshIntervalSeconds = d.PRs.RefreshIntervalSeconds
+	}
+	if c.PRs.MergedWindowDays == 0 {
+		c.PRs.MergedWindowDays = d.PRs.MergedWindowDays
+	}
+	if c.PRs.Workspaces == nil {
+		c.PRs.Workspaces = d.PRs.Workspaces
+	}
+	if c.Review.ClaudeCmd == "" {
+		c.Review.ClaudeCmd = d.Review.ClaudeCmd
+	}
+	if c.Review.Prompt == "" {
+		c.Review.Prompt = d.Review.Prompt
+	}
+	if c.Learn.ClaudeCmd == "" {
+		c.Learn.ClaudeCmd = d.Learn.ClaudeCmd
 	}
 	return c
 }
@@ -203,6 +273,24 @@ func ResolveChatCacheDir() (string, error) {
 		return "", err
 	}
 	return filepath.Join(base, "ghrun", "chat"), nil
+}
+
+// ResolveReviewStorePath returns the default directory for stored PR reviews.
+func ResolveReviewStorePath() (string, error) {
+	base, err := resolveBase("XDG_CACHE_HOME", ".cache")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "ghrun", "reviews"), nil
+}
+
+// ResolvePRStateDir returns the directory for PR learn state and context files.
+func ResolvePRStateDir() (string, error) {
+	base, err := resolveBase("XDG_CACHE_HOME", ".cache")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "ghrun", "prs"), nil
 }
 
 // Load reads config from the resolved path.

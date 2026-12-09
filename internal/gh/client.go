@@ -14,6 +14,16 @@ type Client struct {
 // NewClient builds a Client over the given Runner.
 func NewClient(r Runner) *Client { return &Client{run: r} }
 
+// graphql runs one GraphQL query; args are the variables as gh api flags
+// ("-F", "owner=o", …). Errors are prefixed with op, the query's name.
+func (c *Client) graphql(op, query string, args ...string) ([]byte, error) {
+	out, err := c.run.Exec(append([]string{"api", "graphql", "-f", "query=" + query}, args...)...)
+	if err != nil {
+		return out, fmt.Errorf("%s: %w", op, err)
+	}
+	return out, nil
+}
+
 const runListFields = "databaseId,number,workflowName,displayTitle,status,conclusion,headBranch,event,createdAt,startedAt"
 
 // jsonRun mirrors `gh run list --json` output.

@@ -1,15 +1,18 @@
 package ui
 
 import (
+	"context"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stephaneHerraiz/ghrun/internal/config"
 	"github.com/stephaneHerraiz/ghrun/internal/explain"
 	"github.com/stephaneHerraiz/ghrun/internal/gh"
+	"github.com/stephaneHerraiz/ghrun/internal/prs"
 )
 
 func newTestApp() App {
@@ -75,15 +78,30 @@ func TestErrMsgSetsFooterError(t *testing.T) {
 	}
 }
 
+func TestFooterErrorIsOneCleanLineWithinWidth(t *testing.T) {
+	a := newTestApp()
+	a.push(stubScreen{"root"})
+	long := "gh api graphql: exit status 1: \x1b[31mred\x1b[0m\nsecond line " + strings.Repeat("x", 200)
+	model, _ := a.Update(errMsg{err: errorString(long)})
+	footer := model.(App).footer()
+	errLine := strings.Split(footer, "\n")[0]
+	if strings.Contains(errLine, "\x1b[31m") || !strings.Contains(errLine, "red second line") {
+		t.Errorf("error line not cleaned: %q", errLine)
+	}
+	if w := ansi.StringWidth(errLine); w > 80 {
+		t.Errorf("error line is %d wide, terminal is 80: %q", w, errLine)
+	}
+}
+
 func TestAppTickReArmsAndRefreshesTop(t *testing.T) {
 	a := newTestApp() // dashboard (a refresher) on the stack
-	_, cmd := a.Update(tickMsg(time.Time{}))
+	_, cmd := a.Update(tickMsg{})
 	if cmd == nil {
 		t.Fatal("app tick must re-arm the single ticker")
 	}
 	// A non-refresher top (stubScreen) must still keep the ticker alive.
 	a.push(stubScreen{"x"})
-	_, cmd = a.Update(tickMsg(time.Time{}))
+	_, cmd = a.Update(tickMsg{})
 	if cmd == nil {
 		t.Fatal("app tick must re-arm even when top is not a refresher")
 	}
@@ -291,7 +309,7 @@ func TestAppSuspendsTickerWhileChatting(t *testing.T) {
 		t.Fatal("the app must be marked suspended")
 	}
 	// A tick arriving while suspended is dropped, ticker chain included.
-	if _, tickCmd := m.(App).Update(tickMsg(time.Now())); tickCmd != nil {
+	if _, tickCmd := m.(App).Update(tickMsg{gen: m.(App).tickGen}); tickCmd != nil {
 		t.Error("ticks must be dropped while suspended, with no rescheduling")
 	}
 }
@@ -308,7 +326,7 @@ func TestAppResumesAfterChat(t *testing.T) {
 		t.Fatal("chatDoneMsg must restart the ticker")
 	}
 	// A tick is honoured again.
-	if _, tickCmd := resumed.(App).Update(tickMsg(time.Now())); tickCmd == nil {
+	if _, tickCmd := resumed.(App).Update(tickMsg{gen: resumed.(App).tickGen}); tickCmd == nil {
 		t.Error("the ticker must run again after the chat")
 	}
 }
@@ -319,5 +337,105 @@ func TestAppReportsChatError(t *testing.T) {
 	resumed, _ := m.(App).Update(chatDoneMsg{err: errorString("claude blew up")})
 	if !strings.Contains(resumed.(App).View(), "claude blew up") {
 		t.Errorf("the error must reach the footer:\n%s", resumed.(App).View())
+	}
+}
+
+func TestAppPKeyOpensPRList(t *testing.T) {
+	dir := t.TempDir()
+	a := NewApp(&fakePRClient{}, prCfg("o/alpha")).
+		WithPRs(prs.ReviewStore{Dir: dir}, prs.LearnState{Path: dir + "/l.json"}, dir, context.Background())
+	a.push(stubScreen{"deep"})
+
+	m, cmd := a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("P")})
+	got := m.(App)
+	if _, ok := got.top().(*prlist); !ok {
+		t.Fatalf("top = %T, want *prlist", got.top())
+	}
+	if len(got.stack) != 2 {
+		t.Errorf("stack len = %d, want home + PR list", len(got.stack))
+	}
+	if cmd == nil {
+		t.Error("opening the list must start its loads")
+	}
+	if !strings.Contains(got.View(), "[P]Rs") {
+		t.Errorf("footer must advertise [P]Rs:\n%s", got.View())
+	}
+}
+
+func TestAppPKeyNoopWhenDisabled(t *testing.T) {
+	dir := t.TempDir()
+	off := false
+	cfg := prCfg("o/alpha")
+	cfg.PRs.Enabled = &off
+	a := NewApp(&fakePRClient{}, cfg).
+		WithPRs(prs.ReviewStore{Dir: dir}, prs.LearnState{Path: dir + "/l.json"}, dir, context.Background())
+
+	m, cmd := a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("P")})
+	if _, ok := m.(App).top().(*dashboard); !ok {
+		t.Fatalf("top = %T, want the dashboard untouched", m.(App).top())
+	}
+	if cmd != nil {
+		t.Error("P must be a no-op when PRs are disabled")
+	}
+	if strings.Contains(m.(App).View(), "[P]Rs") {
+		t.Error("footer must not advertise a disabled feature")
+	}
+
+	// Enabled in config but never wired (no state dir): still a no-op.
+	b := NewApp(&fakePRClient{}, prCfg("o/alpha"))
+	m, _ = b.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("P")})
+	if _, ok := m.(App).top().(*dashboard); !ok {
+		t.Fatalf("without WithPRs, top = %T, want the dashboard", m.(App).top())
+	}
+}
+
+func TestAppCachesViewerLogin(t *testing.T) {
+	dir := t.TempDir()
+	a := NewApp(&fakePRClient{}, prCfg("o/alpha")).
+		WithPRs(prs.ReviewStore{Dir: dir}, prs.LearnState{Path: dir + "/l.json"}, dir, context.Background())
+	m, _ := a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("P")})
+	m, _ = m.(App).Update(viewerLoadedMsg{login: "me"})
+	got := m.(App)
+	if got.viewer != "me" {
+		t.Errorf("viewer = %q, want me", got.viewer)
+	}
+	if got.top().(*prlist).viewer != "me" {
+		t.Error("the viewer message must also reach the PR list")
+	}
+}
+
+// slowRefresher is a refresher asking for a long delay until its next tick,
+// like the PR list.
+type slowRefresher struct{ stubScreen }
+
+func (s slowRefresher) Update(tea.Msg) (Screen, tea.Cmd) { return s, nil }
+func (slowRefresher) refresh() (tea.Cmd, time.Duration)  { return nil, time.Minute }
+
+func TestAppCapsTickWhenTopChanges(t *testing.T) {
+	a := newTestApp()
+	a.push(stubScreen{"under"})
+	a.push(slowRefresher{stubScreen{"slow"}})
+	m, _ := a.Update(tickMsg{gen: a.tickGen}) // the chain is now a minute away
+	before := m.(App).tickGen
+
+	// Esc reveals a screen that must not wait a minute for its first poll:
+	// a new chain starts at the base interval and the old one is retired.
+	m, cmd := m.(App).Update(tea.KeyMsg{Type: tea.KeyEsc})
+	got := m.(App)
+	if cmd == nil || got.tickGen == before {
+		t.Fatal("leaving a slow screen must start a new tick chain")
+	}
+	if _, c := got.Update(tickMsg{gen: before}); c != nil {
+		t.Error("a tick of the retired chain must be dropped, not re-armed")
+	}
+	if _, c := got.Update(tickMsg{gen: got.tickGen}); c == nil {
+		t.Error("the live chain must re-arm")
+	}
+
+	// Already at the base cadence: navigating does not restart the chain.
+	m, _ = got.Update(tickMsg{gen: got.tickGen})
+	m, cmd = m.(App).Update(pushMsg{screen: stubScreen{"next"}})
+	if cmd != nil || m.(App).tickGen != got.tickGen {
+		t.Error("a chain already at the base interval must be left alone")
 	}
 }
