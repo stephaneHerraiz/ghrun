@@ -36,6 +36,32 @@ func flagValues(args []string, flag string) []string {
 
 func TestReviewArgsReadOnly(t *testing.T) {
 	args := ReviewArgs("p")
+	want := []string{"-p", "p", "--restricted", "--permission-mode", "dontAsk", "--strict-mcp-config",
+		"--tools", "Read,Grep,Glob,Bash,Skill",
+		"--allowedTools", "Read", "Grep", "Glob", "Skill",
+		"Bash(gh pr view:*)", "Bash(gh pr diff:*)", "Bash(gh pr checks:*)",
+		"--disallowedTools", "Edit", "Write", "NotebookEdit",
+		"Bash(git push:*)", "Bash(git checkout:*)", "Bash(git switch:*)", "Bash(git fetch:*)",
+		"Bash(gh pr comment:*)", "Bash(gh pr review:*)", "Bash(gh pr merge:*)", "Bash(gh api:*)"}
+	if !slices.Equal(args, want) {
+		t.Fatalf("argv\n got %q\nwant %q", args, want)
+	}
+	if args[0] != "-p" || args[1] != "p" {
+		t.Fatal("prompt must follow -p")
+	}
+	if !slices.Contains(args, "--restricted") {
+		t.Fatal("missing --restricted")
+	}
+	for _, a := range flagValues(args, "--allowedTools") {
+		if strings.HasPrefix(a, "Bash(git") {
+			t.Errorf("git allow %s", a)
+		}
+	}
+	for _, a := range args {
+		if strings.Contains(a, "Agent") {
+			t.Errorf("Agent present: %s", a)
+		}
+	}
 	pm := slices.Index(args, "--permission-mode")
 	if pm < 0 || args[pm+1] != "dontAsk" {
 		t.Fatal("missing --permission-mode dontAsk")

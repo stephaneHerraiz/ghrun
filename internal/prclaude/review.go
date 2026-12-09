@@ -34,18 +34,19 @@ func ExpandPrompt(tpl string, t Target) string {
 
 // ReviewArgs is the argv after the claude binary. The read-only guarantee
 // comes from these flags, not from the prompt: dontAsk denies anything not
-// pre-allowed, and --strict-mcp-config without --mcp-config drops every MCP
-// server (some can write elsewhere).
+// pre-allowed, --restricted ignores the user/project/local settings allow
+// rules, --strict-mcp-config without --mcp-config drops every MCP server, and
+// there is no git allow (prefix rules like "git grep:*" let PR-controlled
+// flags run commands or write files) and no Agent tool.
 func ReviewArgs(prompt string) []string {
 	return []string{
 		"-p", prompt,
+		"--restricted",
 		"--permission-mode", "dontAsk",
 		"--strict-mcp-config",
-		"--tools", "Read,Grep,Glob,Bash,Skill,Agent",
-		"--allowedTools", "Read", "Grep", "Glob", "Skill", "Agent",
+		"--tools", "Read,Grep,Glob,Bash,Skill",
+		"--allowedTools", "Read", "Grep", "Glob", "Skill",
 		"Bash(gh pr view:*)", "Bash(gh pr diff:*)", "Bash(gh pr checks:*)",
-		"Bash(git log:*)", "Bash(git show:*)", "Bash(git diff:*)",
-		"Bash(git grep:*)", "Bash(git ls-files:*)", "Bash(git blame:*)",
 		"--disallowedTools", "Edit", "Write", "NotebookEdit",
 		"Bash(git push:*)", "Bash(git checkout:*)", "Bash(git switch:*)",
 		"Bash(git fetch:*)", "Bash(gh pr comment:*)", "Bash(gh pr review:*)",
@@ -57,6 +58,7 @@ func ReviewArgs(prompt string) []string {
 // or in tmpDir when there is none. Cancelling ctx kills the process.
 func ReviewCommand(ctx context.Context, claudeCmd string, ws Workspace, tmpDir, prompt string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, claudeCmd, ReviewArgs(prompt)...)
+	cmd.WaitDelay = 5 * time.Second // grandchildren holding the pipe must not hang Wait
 	cmd.Dir = ws.Dir
 	if ws.Kind == WorkspaceNone {
 		cmd.Dir = tmpDir
@@ -73,7 +75,8 @@ func RunReview(ctx context.Context, claudeCmd string, ws Workspace, tmpDir strin
 			return prs.ReviewMeta{}, err
 		}
 	}
-	cmd := ReviewCommand(ctx, claudeCmd, ws, tmpDir, ExpandPrompt(cfgPrompt, t))
+	prompt := ExpandPrompt(cfgPrompt, t)
+	cmd := ReviewCommand(ctx, claudeCmd, ws, tmpDir, prompt)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -81,7 +84,7 @@ func RunReview(ctx context.Context, claudeCmd string, ws Workspace, tmpDir strin
 	meta := prs.ReviewMeta{
 		HeadSHA:       t.HeadSHA,
 		Started:       time.Now(),
-		Command:       append([]string{claudeCmd}, ReviewArgs(ExpandPrompt(cfgPrompt, t))...),
+		Command:       cmd.Args,
 		Workspace:     cmd.Dir,
 		WorkspaceKind: string(ws.Kind),
 	}
