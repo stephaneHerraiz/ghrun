@@ -191,17 +191,32 @@ func TestChatPromptMentionsNoSkillsWithoutWorkspace(t *testing.T) {
 
 func TestCommandAddDirAndWorkDir(t *testing.T) {
 	s := Session{Dir: "/ctx", Workspace: Workspace{Dir: "/w", Kind: WorkspaceConfigured}, Prompt: "P"}
-	cmd := Command("claude", s, t.TempDir())
-	if cmd.Dir != "/w" || strings.Join(cmd.Args[1:], " ") != "--add-dir /ctx P" {
+	cmd, err := Command("claude", s, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Dir != "/w" || strings.Join(cmd.Args[1:], " ") != "--add-dir /ctx -- P" {
 		t.Fatalf("dir=%s args=%v", cmd.Dir, cmd.Args)
 	}
 	tmp := filepath.Join(t.TempDir(), "tmp")
 	s.Workspace = Workspace{Kind: WorkspaceNone}
-	cmd = Command("claude", s, tmp)
+	cmd, err = Command("claude", s, tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if cmd.Dir != tmp {
 		t.Fatalf("dir = %s", cmd.Dir)
 	}
 	if st, err := os.Stat(tmp); err != nil || !st.IsDir() {
 		t.Fatal("tmpDir not created")
+	}
+}
+
+func TestCommandReportsTmpDirError(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "f")
+	os.WriteFile(file, nil, 0o644)
+	s := Session{Dir: "/ctx", Workspace: Workspace{Kind: WorkspaceNone}, Prompt: "P"}
+	if _, err := Command("claude", s, filepath.Join(file, "sub")); err == nil {
+		t.Fatal("expected an error")
 	}
 }

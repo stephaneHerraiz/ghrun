@@ -106,14 +106,17 @@ func PrepareLearn(baseDir string, t Target, ws Workspace, remarks []Remark, comm
 // Command builds the interactive claude invocation. It runs in the workspace,
 // or in tmpDir (created on demand) when there is none. No tool restrictions:
 // the user approves each action in the session.
-func Command(claudeCmd string, s Session, tmpDir string) *exec.Cmd {
-	cmd := exec.Command(claudeCmd, "--add-dir", s.Dir, s.Prompt)
+func Command(claudeCmd string, s Session, tmpDir string) (*exec.Cmd, error) {
+	// "--" ends the options: --add-dir is variadic and would swallow the prompt.
+	cmd := exec.Command(claudeCmd, "--add-dir", s.Dir, "--", s.Prompt)
 	cmd.Dir = s.Workspace.Dir
 	if s.Workspace.Kind == WorkspaceNone || cmd.Dir == "" {
-		_ = os.MkdirAll(tmpDir, 0o755)
+		if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+			return nil, fmt.Errorf("creating %s: %w", tmpDir, err)
+		}
 		cmd.Dir = tmpDir
 	}
-	return cmd
+	return cmd, nil
 }
 
 // freshDir recreates <baseDir>/<kind>/<owner>/<name>/<number> from scratch so
@@ -248,13 +251,22 @@ func chatPrompt(s Session) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "I want to discuss pull request %s#%d (%s), head %s.\n", t.Repo, t.Number, t.URL, t.HeadSHA)
 	fmt.Fprintf(&b, "Its context is in %s: diff.patch (the diff), feedback.md (reviews, threads with their state, conversation)", s.Dir)
-	if len(s.Files) == 3 {
+	if hasFile(s, "review.md") {
 		b.WriteString(" and review.md (an earlier automated review)")
 	}
 	b.WriteString(".\n" + dataNotice + "\n")
 	b.WriteString(workspaceLine(s.Workspace) + "\n")
 	b.WriteString("Wait for the user's question.")
 	return b.String()
+}
+
+func hasFile(s Session, name string) bool {
+	for _, f := range s.Files {
+		if filepath.Base(f) == name {
+			return true
+		}
+	}
+	return false
 }
 
 func workspaceLine(ws Workspace) string {
