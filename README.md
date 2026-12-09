@@ -324,8 +324,8 @@ the wording of the prompt. ghrun runs:
 
 ```
 claude -p <prompt> --restricted --permission-mode dontAsk --strict-mcp-config \
-  --tools Read,Grep,Glob,Bash,Skill \
-  --allowedTools Read Grep Glob Skill "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(gh pr checks:*)" \
+  --tools Read,Grep,Glob,Bash \
+  --allowedTools Read Grep Glob "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(gh pr checks:*)" \
   --disallowedTools Edit Write NotebookEdit "Bash(git push:*)" … "Bash(gh pr comment:*)" "Bash(gh pr review:*)" "Bash(gh pr merge:*)" "Bash(gh api:*)"
 ```
 
@@ -333,10 +333,13 @@ claude -p <prompt> --restricted --permission-mode dontAsk --strict-mcp-config \
   settings, and `dontAsk` refuses anything not allowed above: Claude can read
   files and run `gh pr view` / `gh pr diff` / `gh pr checks` (plus the
   read-only shell commands Claude Code always allows, such as `ls` or `cat`).
-  Anything that writes is refused. No MCP server, no subagent.
+  Anything that writes is refused. No MCP server, no subagent, no skill (a
+  skill's `allowed-tools` could widen what Claude may run).
 - `--restricted` also leaves out the workspace's `CLAUDE.md` and skills: they
   are not loaded as Claude Code skills, which is why the default
-  `review.prompt` is a self-contained prompt rather than a skill. Instead, when
+  `review.prompt` is a self-contained prompt rather than a skill.
+  `review.prompt` must be plain text: slash commands such as `/code-review`
+  are not supported in the restricted review. Instead, when
   the review runs in a Claude workspace, ghrun's prompt tells Claude to **read**
   `./CLAUDE.md` and the relevant `./.claude/skills/**/SKILL.md` files and use
   their rules as review criteria, citing the skill file and rule for each
@@ -427,7 +430,7 @@ learn:                            # learn skill rules from human reviews (L)
 | `prs.workspaces` | `{}` | `owner/name` → path of the repo's Claude workspace. Unset: the local clone under `chat.cloneRoots`, else a temp dir (`L` then unavailable). |
 | `review.enabled` | `true` | Toggle the Claude review (`v`). |
 | `review.claudeCmd` | `claude` | CLI run headless for the review. |
-| `review.prompt` | *built-in review prompt (above)* | Review prompt; `{url}`, `{repo}`, `{number}` and `{headSHA}` are substituted. ghrun prepends a fixed preamble (untrusted-data warning, and the workspace's rules to read). |
+| `review.prompt` | *built-in review prompt (above)* | Review prompt; `{url}`, `{repo}`, `{number}` and `{headSHA}` are substituted. Plain text only (no slash commands). ghrun prepends a fixed preamble (untrusted-data warning, and the workspace's rules to read). |
 | `review.storePath` | `~/.cache/ghrun/reviews` | Where reviews are stored (honors `XDG_CACHE_HOME` when unset). |
 | `learn.enabled` | `true` | Toggle learning from human reviews (`L`). |
 | `learn.claudeCmd` | `claude` | Interactive CLI launched by `L`. |

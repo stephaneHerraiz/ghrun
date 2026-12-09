@@ -37,8 +37,8 @@ func flagValues(args []string, flag string) []string {
 func TestReviewArgsReadOnly(t *testing.T) {
 	args := ReviewArgs("p")
 	want := []string{"-p", "p", "--restricted", "--permission-mode", "dontAsk", "--strict-mcp-config",
-		"--tools", "Read,Grep,Glob,Bash,Skill",
-		"--allowedTools", "Read", "Grep", "Glob", "Skill",
+		"--tools", "Read,Grep,Glob,Bash",
+		"--allowedTools", "Read", "Grep", "Glob",
 		"Bash(gh pr view:*)", "Bash(gh pr diff:*)", "Bash(gh pr checks:*)",
 		"--disallowedTools", "Edit", "Write", "NotebookEdit",
 		"Bash(git push:*)", "Bash(git checkout:*)", "Bash(git switch:*)", "Bash(git fetch:*)",
@@ -58,8 +58,9 @@ func TestReviewArgsReadOnly(t *testing.T) {
 		}
 	}
 	for _, a := range args {
-		if strings.Contains(a, "Agent") {
-			t.Errorf("Agent present: %s", a)
+		// Skill: a bundled skill's allowed-tools could widen what the review may run.
+		if strings.Contains(a, "Agent") || strings.Contains(a, "Skill") {
+			t.Errorf("Agent or Skill present: %s", a)
 		}
 	}
 	pm := slices.Index(args, "--permission-mode")

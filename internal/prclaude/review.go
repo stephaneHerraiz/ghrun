@@ -55,15 +55,16 @@ func ReviewPrompt(cfgPrompt string, t Target, ws Workspace) string {
 // pre-allowed, --restricted ignores the user/project/local settings allow
 // rules, --strict-mcp-config without --mcp-config drops every MCP server, and
 // there is no git allow (prefix rules like "git grep:*" let PR-controlled
-// flags run commands or write files) and no Agent tool.
+// flags run commands or write files), no Agent tool and no Skill tool (a
+// bundled skill's allowed-tools could widen what the review may run).
 func ReviewArgs(prompt string) []string {
 	return []string{
 		"-p", prompt,
 		"--restricted",
 		"--permission-mode", "dontAsk",
 		"--strict-mcp-config",
-		"--tools", "Read,Grep,Glob,Bash,Skill",
-		"--allowedTools", "Read", "Grep", "Glob", "Skill",
+		"--tools", "Read,Grep,Glob,Bash",
+		"--allowedTools", "Read", "Grep", "Glob",
 		"Bash(gh pr view:*)", "Bash(gh pr diff:*)", "Bash(gh pr checks:*)",
 		"--disallowedTools", "Edit", "Write", "NotebookEdit",
 		"Bash(git push:*)", "Bash(git checkout:*)", "Bash(git switch:*)",
