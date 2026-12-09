@@ -21,6 +21,7 @@ import (
 type prsLoadedMsg struct {
 	repo gh.RepoRef
 	prs  []gh.PR
+	rate gh.RateLimit // the GraphQL budget left after the load
 	err  error
 }
 
@@ -48,8 +49,8 @@ func loadViewerCmd(c GHClient) tea.Cmd {
 
 func loadPRsCmd(c GHClient, repo gh.RepoRef, mergedSince time.Time) tea.Cmd {
 	return func() tea.Msg {
-		list, err := c.ListPRs(repo, mergedSince)
-		return prsLoadedMsg{repo: repo, prs: list, err: err}
+		list, rate, err := c.ListPRs(repo, mergedSince)
+		return prsLoadedMsg{repo: repo, prs: list, rate: rate, err: err}
 	}
 }
 

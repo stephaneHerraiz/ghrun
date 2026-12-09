@@ -488,7 +488,10 @@ each one small. Measured with `rateLimit(dryRun:true){cost}` on `cli/cli`:
 
 So the PR list costs at most 3 points per favorite and refresh: with the
 default 60 s interval, about 180 points an hour per favorite. Before, one
-list query cost 83 points.
+list query cost 83 points. Each list query also reads the budget left
+(`rateLimit{remaining resetAt}`): below 300 points the PR list stops
+refreshing by itself and says *GitHub API budget low — auto-refresh paused
+until HH:MM*; `g` still refreshes.
 
 For pull requests, ghrun only **reads**: it never comments, reviews, merges or
 resolves threads.

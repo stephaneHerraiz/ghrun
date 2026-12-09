@@ -2,6 +2,12 @@ package gh
 
 import "time"
 
+// RateLimit is the GraphQL budget left, as a query reports it.
+type RateLimit struct {
+	Remaining int       `json:"remaining"`
+	ResetAt   time.Time `json:"resetAt"`
+}
+
 // PRReview is one submitted review on a pull request.
 type PRReview struct {
 	Author      string

@@ -34,14 +34,14 @@ reviewThreads(first:100){nodes{id isResolved}}`
 const mergedFields = `number title url isDraft state author{login} headRefOid mergedAt updatedAt reviewDecision
 reviews(last:30){nodes{author{login} state submittedAt commit{oid}}}`
 
-const prsQuery = `query($owner:String!,$name:String!){viewer{login} repository(owner:$owner,name:$name){
+const prsQuery = `query($owner:String!,$name:String!){rateLimit{remaining resetAt} viewer{login} repository(owner:$owner,name:$name){
 open: pullRequests(states:OPEN, first:50, orderBy:{field:UPDATED_AT, direction:DESC}){nodes{` + openFields + `}}
 merged: pullRequests(states:MERGED, first:30, orderBy:{field:UPDATED_AT, direction:DESC}){nodes{` + mergedFields + `}}
 }}`
 
 // threadAuthorsQuery reads the last comment's author of review threads by id;
 // nodes(ids:) takes at most maxNodeIDs ids.
-const threadAuthorsQuery = `query($ids:[ID!]!){nodes(ids:$ids){... on PullRequestReviewThread{
+const threadAuthorsQuery = `query($ids:[ID!]!){rateLimit{remaining resetAt} nodes(ids:$ids){... on PullRequestReviewThread{
 id comments(last:1){nodes{author{__typename login}}}}}}`
 
 const maxNodeIDs = 100
@@ -198,18 +198,20 @@ func (c *Client) GetPR(repo RepoRef, number int) (PR, error) {
 }
 
 // ListPRs returns open PRs and recently merged ones (mergedAt >= mergedSince)
-// of repo. Review threads are only filled for the viewer's own open PRs, the
-// only ones whose unanswered threads need the viewer: one list query, plus one
-// query for the last authors of their unresolved threads when there are any.
-func (c *Client) ListPRs(repo RepoRef, mergedSince time.Time) ([]PR, error) {
+// of repo, and the GraphQL budget left after reading them. Review threads are
+// only filled for the viewer's own open PRs, the only ones whose unanswered
+// threads need the viewer: one list query, plus one query for the last authors
+// of their unresolved threads when there are any.
+func (c *Client) ListPRs(repo RepoRef, mergedSince time.Time) ([]PR, RateLimit, error) {
 	out, err := c.graphql("ListPRs", prsQuery,
 		"-F", "owner="+repo.Owner,
 		"-F", "name="+repo.Name)
 	if err != nil {
-		return nil, err
+		return nil, RateLimit{}, err
 	}
 	var resp struct {
 		Data struct {
+			RateLimit  RateLimit `json:"rateLimit"`
 			Viewer     jsonLogin `json:"viewer"`
 			Repository struct {
 				Open   struct{ Nodes []jsonPR } `json:"open"`
@@ -218,9 +220,9 @@ func (c *Client) ListPRs(repo RepoRef, mergedSince time.Time) ([]PR, error) {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(out, &resp); err != nil {
-		return nil, fmt.Errorf("parsing pull requests: %w", err)
+		return nil, RateLimit{}, fmt.Errorf("parsing pull requests: %w", err)
 	}
-	viewer := resp.Data.Viewer.Login
+	viewer, rate := resp.Data.Viewer.Login, resp.Data.RateLimit
 
 	var prs []PR
 	var unresolved []string // thread ids on the viewer's own open PRs
@@ -236,9 +238,9 @@ func (c *Client) ListPRs(repo RepoRef, mergedSince time.Time) ([]PR, error) {
 		}
 		prs = append(prs, p)
 	}
-	authors, err := c.threadAuthors(unresolved)
+	authors, err := c.threadAuthors(unresolved, &rate)
 	if err != nil {
-		return nil, err
+		return nil, RateLimit{}, err
 	}
 	for i, j := range resp.Data.Repository.Open.Nodes {
 		if viewer == "" || prs[i].Author != viewer {
@@ -259,12 +261,13 @@ func (c *Client) ListPRs(repo RepoRef, mergedSince time.Time) ([]PR, error) {
 		}
 		prs = append(prs, p)
 	}
-	return prs, nil
+	return prs, rate, nil
 }
 
 // threadAuthors returns, by thread id, the unresolved summary of each thread
-// with its last comment's author, maxNodeIDs ids per query.
-func (c *Client) threadAuthors(ids []string) (map[string]PRThreadSummary, error) {
+// with its last comment's author, maxNodeIDs ids per query. rate is updated
+// with the budget each query reports.
+func (c *Client) threadAuthors(ids []string, rate *RateLimit) (map[string]PRThreadSummary, error) {
 	got := map[string]PRThreadSummary{}
 	for len(ids) > 0 {
 		n := min(len(ids), maxNodeIDs)
@@ -279,12 +282,14 @@ func (c *Client) threadAuthors(ids []string) (map[string]PRThreadSummary, error)
 		}
 		var resp struct {
 			Data struct {
-				Nodes []*jsonThread `json:"nodes"`
+				RateLimit RateLimit     `json:"rateLimit"`
+				Nodes     []*jsonThread `json:"nodes"`
 			} `json:"data"`
 		}
 		if err := json.Unmarshal(out, &resp); err != nil {
 			return nil, fmt.Errorf("parsing review threads: %w", err)
 		}
+		*rate = resp.Data.RateLimit
 		for _, t := range resp.Data.Nodes {
 			if t == nil {
 				continue

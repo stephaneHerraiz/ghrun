@@ -20,6 +20,7 @@ type fakePRClient struct {
 	errs   map[string]error
 	opened []string // "owner/name#number" passed to OpenPRWeb
 	lists  int      // ListPRs calls
+	rate   gh.RateLimit
 }
 
 func (f *fakePRClient) ViewerLogin() (string, error) { return f.viewer, nil }
@@ -36,12 +37,12 @@ func (f *fakePRClient) GetPR(repo gh.RepoRef, number int) (gh.PR, error) {
 	return gh.PR{}, errorString("not found")
 }
 
-func (f *fakePRClient) ListPRs(repo gh.RepoRef, _ time.Time) ([]gh.PR, error) {
+func (f *fakePRClient) ListPRs(repo gh.RepoRef, _ time.Time) ([]gh.PR, gh.RateLimit, error) {
 	f.lists++
 	if err := f.errs[repo.String()]; err != nil {
-		return nil, err
+		return nil, gh.RateLimit{}, err
 	}
-	return f.prs[repo.String()], nil
+	return f.prs[repo.String()], f.rate, nil
 }
 
 func (f *fakePRClient) OpenPRWeb(repo gh.RepoRef, number int) error {
@@ -289,6 +290,54 @@ func TestPRListStripsTerminalEscapes(t *testing.T) {
 	}
 	if !strings.Contains(v, "red") {
 		t.Errorf("the title's text must remain:\n%s", v)
+	}
+}
+
+func TestPRListPausesAutoRefreshOnLowBudget(t *testing.T) {
+	l := newTestPRList(t, &fakePRClient{}, prCfg("o/alpha"))
+	start := time.Date(2026, 12, 9, 10, 0, 0, 0, time.Local)
+	clock := start
+	l.now = func() time.Time { return clock }
+	l.lastLoad = start
+	pr := gh.PR{Repo: repoA, Number: 1, Title: "one", Author: "me", State: "OPEN"}
+	reset := start.Add(40 * time.Minute)
+	s := feed(t, l, viewerLoadedMsg{login: "me"},
+		prsLoadedMsg{repo: repoA, prs: []gh.PR{pr}, rate: gh.RateLimit{Remaining: 299, ResetAt: reset}})
+
+	if v := s.View(); !strings.Contains(v, "GitHub API budget low — auto-refresh paused until 10:40") {
+		t.Errorf("the pause must be shown:\n%s", v)
+	}
+	clock = start.Add(5 * time.Minute)
+	if cmd, _ := l.refresh(); cmd != nil {
+		t.Error("an automatic refresh must be skipped while the budget is low")
+	}
+	if _, cmd := s.Update(key("g")); cmd == nil {
+		t.Error("g must still refresh")
+	}
+
+	clock = reset.Add(time.Second)
+	if cmd, _ := l.refresh(); cmd == nil {
+		t.Error("once the budget is reset, the refresh must resume")
+	}
+	if strings.Contains(s.View(), "budget low") {
+		t.Errorf("no pause after the reset:\n%s", s.View())
+	}
+}
+
+func TestPRListRefreshesWithEnoughBudget(t *testing.T) {
+	l := newTestPRList(t, &fakePRClient{}, prCfg("o/alpha"))
+	start := time.Date(2026, 12, 9, 10, 0, 0, 0, time.Local)
+	clock := start
+	l.now = func() time.Time { return clock }
+	l.lastLoad = start
+	s := feed(t, l, viewerLoadedMsg{login: "me"},
+		prsLoadedMsg{repo: repoA, rate: gh.RateLimit{Remaining: 300, ResetAt: start.Add(time.Hour)}})
+	clock = start.Add(61 * time.Second)
+	if cmd, _ := l.refresh(); cmd == nil {
+		t.Error("300 points left is enough to refresh")
+	}
+	if strings.Contains(s.View(), "budget low") {
+		t.Errorf("no pause:\n%s", s.View())
 	}
 }
 

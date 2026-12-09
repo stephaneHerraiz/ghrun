@@ -30,7 +30,7 @@ var prsSince = time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC)
 
 func TestListPRsParsesOpenAndMerged(t *testing.T) {
 	fake := (&fakeRunner{}).push(prsFixture, nil)
-	prs, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince)
+	prs, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestListPRsParsesOpenAndMerged(t *testing.T) {
 
 func TestListPRsSingleGraphQLCall(t *testing.T) {
 	fake := (&fakeRunner{}).push(prsFixture, nil)
-	if _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince); err != nil {
+	if _, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.calls) != 1 {
@@ -93,7 +93,7 @@ func TestListPRsReadsThreadAuthorsOfOwnOpenPRs(t *testing.T) {
 {"id":"T1","comments":{"nodes":[{"author":{"__typename":"User","login":"alice"}}]}},
 {"id":"T3","comments":{"nodes":[{"author":{"__typename":"Bot","login":"copilot"}}]}}]}}`
 	fake := (&fakeRunner{}).push(list, nil).push(authors, nil)
-	prs, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince)
+	prs, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestListPRsReadsThreadAuthorsOfOwnOpenPRs(t *testing.T) {
 
 func TestListPRsSkipsThreadAuthorsWhenAllResolved(t *testing.T) {
 	fake := (&fakeRunner{}).push(ownPRFixture(`{"id":"T2","isResolved":true}`), nil)
-	prs, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince)
+	prs, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,14 +138,34 @@ func TestListPRsSkipsThreadAuthorsWhenAllResolved(t *testing.T) {
 func TestListPRsThreadAuthorsErrorFails(t *testing.T) {
 	fake := (&fakeRunner{}).push(ownPRFixture(`{"id":"T1","isResolved":false}`), nil).
 		push("", errors.New("gh api graphql: exit status 1: boom"))
-	if _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince); err == nil {
+	if _, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince); err == nil {
 		t.Fatal("want an error")
+	}
+}
+
+func TestListPRsReturnsTheRateLimit(t *testing.T) {
+	list := strings.Replace(ownPRFixture(`{"id":"T1","isResolved":false}`), `{"data":{`,
+		`{"data":{"rateLimit":{"remaining":4321,"resetAt":"2026-12-09T17:00:00Z"},`, 1)
+	authors := `{"data":{"rateLimit":{"remaining":4320,"resetAt":"2026-12-09T17:00:00Z"},"nodes":[]}}`
+	fake := (&fakeRunner{}).push(list, nil).push(authors, nil)
+	_, rate, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The budget left after the last query.
+	if rate.Remaining != 4320 || !rate.ResetAt.Equal(time.Date(2026, 12, 9, 17, 0, 0, 0, time.UTC)) {
+		t.Errorf("rate: %+v", rate)
+	}
+	for _, c := range fake.calls {
+		if !strings.Contains(strings.Join(c, " "), "rateLimit{remaining resetAt}") {
+			t.Errorf("query without rateLimit: %v", c)
+		}
 	}
 }
 
 func TestListPRsNoChecks(t *testing.T) {
 	fake := (&fakeRunner{}).push(ownPRFixture(""), nil)
-	prs, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince)
+	prs, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince)
 	if err != nil {
 		t.Fatal(err)
 	}

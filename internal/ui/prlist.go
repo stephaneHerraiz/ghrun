@@ -53,7 +53,13 @@ type prlist struct {
 
 	now      func() time.Time
 	lastLoad time.Time
+	rate     gh.RateLimit // the GraphQL budget the last load reported
 }
+
+// minAutoRefreshBudget is the GraphQL budget below which the list stops
+// refreshing by itself until the budget resets, so the user's own gh calls
+// keep working; g still refreshes.
+const minAutoRefreshBudget = 300
 
 // newPRList builds the PR list and starts its loads: the viewer's login plus
 // one ListPRs per favorite, issued together.
@@ -106,10 +112,19 @@ func (l *prlist) interval() time.Duration { return prRefreshInterval(l.cfg) }
 // keeps a manual refresh or the initial load from being repeated right away.
 func (l *prlist) refresh() (tea.Cmd, time.Duration) {
 	iv := l.interval()
+	if l.budgetLow() {
+		return nil, iv
+	}
 	if elapsed := l.now().Sub(l.lastLoad); elapsed < iv {
 		return nil, iv - elapsed
 	}
 	return l.loadCmd(), iv
+}
+
+// budgetLow reports whether the last known GraphQL budget is too low for
+// automatic refreshes and not yet reset.
+func (l *prlist) budgetLow() bool {
+	return l.rate.Remaining < minAutoRefreshBudget && l.now().Before(l.rate.ResetAt)
 }
 
 func (l *prlist) Title() string { return "Pull requests" }
@@ -131,6 +146,9 @@ func (l *prlist) Update(msg tea.Msg) (Screen, tea.Cmd) {
 			return l, func() tea.Msg { return errMsg{err: fmt.Errorf("pull requests of %s: %w", key, m.err)} }
 		}
 		l.byRepo[key] = m.prs
+		if !m.rate.ResetAt.IsZero() {
+			l.rate = m.rate
+		}
 		return l, l.rebuild()
 	case actionDoneMsg:
 		if m.err != nil {
@@ -323,14 +341,15 @@ func (l *prlist) View() string {
 	if len(l.favs) == 0 {
 		return "No favorites: add repos with f on the home screen."
 	}
+	notices := l.notices()
 	if len(l.rows) == 0 {
 		if l.viewerErr {
-			return errStyle.Render("could not read your GitHub login — g to retry")
+			return notices + errStyle.Render("could not read your GitHub login — g to retry")
 		}
 		if l.viewer == "" || len(l.loaded) < len(l.favs) {
-			return "Loading pull requests…"
+			return notices + "Loading pull requests…"
 		}
-		return "No pull requests need you in your favorites.\n\n[g] refresh"
+		return notices + "No pull requests need you in your favorites.\n\n[g] refresh"
 	}
 
 	refW, author, learn := 0, false, false
@@ -359,6 +378,7 @@ func (l *prlist) View() string {
 	}
 
 	var b strings.Builder
+	b.WriteString(notices)
 	b.WriteString(joinScrollbar(lines, barRaw))
 	b.WriteByte('\n')
 	if total > win {
@@ -384,6 +404,16 @@ func (l *prlist) View() string {
 		actions += "  ·  L learn"
 	}
 	b.WriteString("\n[Enter] detail" + actions + "  ·  o web  ·  g refresh")
+	return b.String()
+}
+
+// notices renders the lines shown above the list, each ending with a newline.
+func (l *prlist) notices() string {
+	var b strings.Builder
+	if l.budgetLow() {
+		reset := l.rate.ResetAt.In(time.Local).Format("15:04")
+		b.WriteString(runStyle.Render("GitHub API budget low — auto-refresh paused until "+reset) + "\n")
+	}
 	return b.String()
 }
 
