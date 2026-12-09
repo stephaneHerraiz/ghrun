@@ -96,21 +96,30 @@ func TestGatherFollowUpsAfterRemarkCapped(t *testing.T) {
 	for h := 0; h <= 8; h++ {
 		commits = append(commits, gh.PRCommit{OID: string(rune('a' + h)), CommittedAt: at(h)})
 	}
+	for i, j := 0, len(commits)-1; i < j; i, j = i+1, j-1 { // shuffle: newest first
+		commits[i], commits[j] = commits[j], commits[i]
+	}
+	commits[0], commits[4] = commits[4], commits[0]
 	fb := gh.PRFeedback{Author: "me", Conversation: []gh.Comment{cm("bob", "fix", 2)}, Commits: commits}
 	got := Gather(fb, "me", time.Time{}, nil)
 	if len(got) != 1 || len(got[0].FollowUps) != 5 {
 		t.Fatalf("got %+v", got)
 	}
-	if got[0].FollowUps[0].OID != "d" || got[0].FollowUps[4].OID != "h" {
-		t.Errorf("followups: %+v", got[0].FollowUps)
+	for i, want := range []string{"d", "e", "f", "g", "h"} {
+		if got[0].FollowUps[i].OID != want {
+			t.Errorf("followups: %+v", got[0].FollowUps)
+			break
+		}
 	}
 }
 
 func TestGatherSortedByCreatedAt(t *testing.T) {
-	fb := gh.PRFeedback{Author: "me", Conversation: []gh.Comment{cm("bob", "late", 5)},
-		Reviews: []gh.ReviewSummary{{Comment: cm("bob", "early", 1)}}}
+	fb := gh.PRFeedback{Author: "me",
+		Conversation: []gh.Comment{cm("bob", "first", 1)},
+		Threads:      []gh.Thread{{Comments: []gh.Comment{cm("bob", "second", 3)}}},
+		Reviews:      []gh.ReviewSummary{{Comment: cm("bob", "third", 5)}}}
 	got := Gather(fb, "me", time.Time{}, nil)
-	if len(got) != 2 || got[0].Body != "early" {
+	if len(got) != 3 || got[0].Body != "first" || got[1].Body != "second" || got[2].Body != "third" {
 		t.Fatalf("got %+v", got)
 	}
 }
