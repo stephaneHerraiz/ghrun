@@ -32,6 +32,7 @@ type prlist struct {
 	viewerErr bool               // the last viewer load failed: shown until g retries
 	byRepo    map[string][]gh.PR // last successful load per favorite ("owner/name")
 	loaded    map[string]bool    // a load (successful or not) came back for this repo
+	failed    map[string]bool    // the repo's last load failed: named in the list until one succeeds
 	rows      []prs.Row          // grouped and sorted, rebuilt on every load
 
 	// Per-row state read from disk when the rows are rebuilt, keyed by prKey.
@@ -78,6 +79,7 @@ func newPRList(c GHClient, cfg config.Config, store prs.ReviewStore, learned prs
 		favs:       favs,
 		byRepo:     map[string][]gh.PR{},
 		loaded:     map[string]bool{},
+		failed:     map[string]bool{},
 		review:     map[string]prs.ReviewState{},
 		isLearned:  map[string]bool{},
 		running:    map[string]bool{},
@@ -141,6 +143,7 @@ func (l *prlist) Update(msg tea.Msg) (Screen, tea.Cmd) {
 	case prsLoadedMsg:
 		key := m.repo.String()
 		l.loaded[key] = true
+		l.failed[key] = m.err != nil
 		if m.err != nil {
 			// Keep the repo's previous rows; the others are unaffected.
 			return l, func() tea.Msg { return errMsg{err: fmt.Errorf("pull requests of %s: %w", key, m.err)} }
@@ -349,6 +352,9 @@ func (l *prlist) View() string {
 		if l.viewer == "" || len(l.loaded) < len(l.favs) {
 			return notices + "Loading pull requests…"
 		}
+		if l.anyFailed() {
+			return strings.TrimRight(notices, "\n") // never an all-clear over a repo not read
+		}
 		return notices + "No pull requests need you in your favorites.\n\n[g] refresh"
 	}
 
@@ -407,9 +413,24 @@ func (l *prlist) View() string {
 	return b.String()
 }
 
-// notices renders the lines shown above the list, each ending with a newline.
+func (l *prlist) anyFailed() bool {
+	for _, f := range l.failed {
+		if f {
+			return true
+		}
+	}
+	return false
+}
+
+// notices renders the lines shown above the list, each ending with a newline:
+// the repos whose PRs could not be loaded, and a paused auto-refresh.
 func (l *prlist) notices() string {
 	var b strings.Builder
+	for _, r := range l.favs {
+		if l.failed[r.String()] {
+			b.WriteString(errStyle.Render("could not load "+r.String()+" — g to retry") + "\n")
+		}
+	}
 	if l.budgetLow() {
 		reset := l.rate.ResetAt.In(time.Local).Format("15:04")
 		b.WriteString(runStyle.Render("GitHub API budget low — auto-refresh paused until "+reset) + "\n")

@@ -149,6 +149,30 @@ func TestPRListKeepsOtherReposOnRepoError(t *testing.T) {
 	if !strings.Contains(v, "alpha#1") || !strings.Contains(v, "beta#7") {
 		t.Errorf("both repos' rows must remain:\n%s", v)
 	}
+	if !strings.Contains(v, "could not load o/alpha — g to retry") {
+		t.Errorf("the failing repo must be named in the list:\n%s", v)
+	}
+}
+
+func TestPRListNoAllClearWhileARepoFails(t *testing.T) {
+	l := newTestPRList(t, &fakePRClient{}, prCfg("o/alpha", "o/beta"))
+	s := feed(t, l,
+		viewerLoadedMsg{login: "me"},
+		prsLoadedMsg{repo: repoA, err: errorString("boom")},
+		prsLoadedMsg{repo: repoB},
+	)
+	v := s.View()
+	if strings.Contains(v, "No pull requests need you") {
+		t.Errorf("no all-clear while a repo could not be loaded:\n%s", v)
+	}
+	if !strings.Contains(v, "could not load o/alpha — g to retry") || strings.Contains(v, "o/beta") {
+		t.Errorf("only the failing repo must be named:\n%s", v)
+	}
+	// alpha loads on the next try: the error goes, the all-clear shows.
+	s = feed(t, s, prsLoadedMsg{repo: repoA})
+	if v := s.View(); strings.Contains(v, "could not load") || !strings.Contains(v, "No pull requests need you") {
+		t.Errorf("after a successful load:\n%s", v)
+	}
 }
 
 func TestPRListRefreshUsesPRInterval(t *testing.T) {
