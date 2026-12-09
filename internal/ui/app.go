@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -8,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/stephaneHerraiz/ghrun/internal/config"
 	"github.com/stephaneHerraiz/ghrun/internal/gh"
+	"github.com/stephaneHerraiz/ghrun/internal/prs"
 )
 
 // inputCapturer is implemented by screens that consume raw keystrokes (e.g. a
@@ -33,6 +35,13 @@ type App struct {
 
 	chatCacheDir string // empty: chat unavailable
 	suspended    bool   // true while an external process owns the terminal
+
+	// Pull requests area (enabled by WithPRs).
+	prStore    prs.ReviewStore
+	prLearned  prs.LearnState
+	prStateDir string          // empty: the PR area is unavailable
+	prCtx      context.Context // cancelled by main on exit, killing running reviews
+	viewer     string          // the authenticated login, cached from viewerLoadedMsg
 }
 
 // homeScreen returns the home/initial screen: the org picker until a default
@@ -74,6 +83,22 @@ func (a App) WithChatCacheDir(dir string) App {
 // chatEnabled reports whether the chat feature can be offered.
 func (a App) chatEnabled() bool {
 	return a.chatCacheDir != "" && a.cfg.Chat.IsEnabled()
+}
+
+// WithPRs enables the pull requests area: where Claude reviews are stored,
+// the learned-PR state, a state dir for per-PR scratch files, and the context
+// running reviews are bound to.
+func (a App) WithPRs(store prs.ReviewStore, learned prs.LearnState, stateDir string, ctx context.Context) App {
+	a.prStore = store
+	a.prLearned = learned
+	a.prStateDir = stateDir
+	a.prCtx = ctx
+	return a
+}
+
+// prsEnabled reports whether the pull requests area can be offered.
+func (a App) prsEnabled() bool {
+	return a.cfg.PRs.IsEnabled() && a.prStateDir != ""
 }
 
 // tickInterval is the app's base polling cadence, floored for safety.
@@ -176,6 +201,11 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		case keyRepos:
 			return a.handleGoto(gotoReposMsg{})
+		case keyPRs:
+			if a.prsEnabled() {
+				return a.handleGoto(gotoPRsMsg{})
+			}
+			return a, nil // disabled: swallow, don't leak the key to the screen
 		case keyWorkflows:
 			if _, ok := a.currentRepo(); ok {
 				return a.handleGoto(gotoWorkflowsMsg{})
@@ -187,6 +217,12 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return a, nil // no repo selected: swallow, don't leak the key to the screen
 		}
+
+	case viewerLoadedMsg:
+		if m.err == nil {
+			a.viewer = m.login
+		}
+		// fall through to the top screen below
 
 	case orgSelectedMsg:
 		a.cfg.DefaultOrg = m.org
@@ -314,6 +350,12 @@ func (a App) handleGoto(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.repo = nil
 		a.stack = []Screen{a.show(s)}
 		return a, cmd
+	case gotoPRsMsg:
+		l, cmd := newPRList(a.client, a.cfg, a.prStore, a.prLearned)
+		a.repo = nil // the list spans every favorite
+		a.stack = a.stack[:1]
+		a.push(l)
+		return a, cmd
 	case gotoWorkflowsMsg:
 		repo, ok := a.currentRepo()
 		if !ok {
@@ -355,14 +397,22 @@ func (a App) breadcrumb() string {
 func (a App) footer() string {
 	var keys string
 	if a.showHelp {
-		keys = strings.Join([]string{
+		lines := []string{
 			"Navigation: [W] workflows · [U] runs · [R] repos (home) · esc back · q quit",
 			"Lists: ↑/↓ move · Enter open · f favorite (home) · / filter (home)",
 			"Runs: r rerun · f rerun-failed · x cancel · o open web · l logs · e explain · c chat · g refresh",
-			"? hide help",
-		}, "\n")
+		}
+		if a.prsEnabled() {
+			lines[0] = "Navigation: [W] workflows · [U] runs · [R] repos (home) · [P] pull requests · esc back · q quit"
+			lines = append(lines, "PRs: Enter detail · o open web · g refresh")
+		}
+		keys = strings.Join(append(lines, "? hide help"), "\n")
 	} else {
-		keys = "[W]orkflows  [U] runs  [R]epos  ·  esc back  ?  help  q quit"
+		prKeys := ""
+		if a.prsEnabled() {
+			prKeys = "  [P]Rs"
+		}
+		keys = "[W]orkflows  [U] runs  [R]epos" + prKeys + "  ·  esc back  ?  help  q quit"
 	}
 	if a.errText != "" {
 		return errStyle.Render("⚠ "+a.errText) + "\n" + footerStyle.Render(keys)

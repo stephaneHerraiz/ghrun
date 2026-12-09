@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"os/exec"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/stephaneHerraiz/ghrun/internal/config"
 	"github.com/stephaneHerraiz/ghrun/internal/explain"
 	"github.com/stephaneHerraiz/ghrun/internal/gh"
+	"github.com/stephaneHerraiz/ghrun/internal/prs"
 )
 
 func newTestApp() App {
@@ -319,5 +321,69 @@ func TestAppReportsChatError(t *testing.T) {
 	resumed, _ := m.(App).Update(chatDoneMsg{err: errorString("claude blew up")})
 	if !strings.Contains(resumed.(App).View(), "claude blew up") {
 		t.Errorf("the error must reach the footer:\n%s", resumed.(App).View())
+	}
+}
+
+func TestAppPKeyOpensPRList(t *testing.T) {
+	dir := t.TempDir()
+	a := NewApp(&fakePRClient{}, prCfg("o/alpha")).
+		WithPRs(prs.ReviewStore{Dir: dir}, prs.LearnState{Path: dir + "/l.json"}, dir, context.Background())
+	a.push(stubScreen{"deep"})
+
+	m, cmd := a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("P")})
+	got := m.(App)
+	if _, ok := got.top().(*prlist); !ok {
+		t.Fatalf("top = %T, want *prlist", got.top())
+	}
+	if len(got.stack) != 2 {
+		t.Errorf("stack len = %d, want home + PR list", len(got.stack))
+	}
+	if cmd == nil {
+		t.Error("opening the list must start its loads")
+	}
+	if !strings.Contains(got.View(), "[P]Rs") {
+		t.Errorf("footer must advertise [P]Rs:\n%s", got.View())
+	}
+}
+
+func TestAppPKeyNoopWhenDisabled(t *testing.T) {
+	dir := t.TempDir()
+	off := false
+	cfg := prCfg("o/alpha")
+	cfg.PRs.Enabled = &off
+	a := NewApp(&fakePRClient{}, cfg).
+		WithPRs(prs.ReviewStore{Dir: dir}, prs.LearnState{Path: dir + "/l.json"}, dir, context.Background())
+
+	m, cmd := a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("P")})
+	if _, ok := m.(App).top().(*dashboard); !ok {
+		t.Fatalf("top = %T, want the dashboard untouched", m.(App).top())
+	}
+	if cmd != nil {
+		t.Error("P must be a no-op when PRs are disabled")
+	}
+	if strings.Contains(m.(App).View(), "[P]Rs") {
+		t.Error("footer must not advertise a disabled feature")
+	}
+
+	// Enabled in config but never wired (no state dir): still a no-op.
+	b := NewApp(&fakePRClient{}, prCfg("o/alpha"))
+	m, _ = b.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("P")})
+	if _, ok := m.(App).top().(*dashboard); !ok {
+		t.Fatalf("without WithPRs, top = %T, want the dashboard", m.(App).top())
+	}
+}
+
+func TestAppCachesViewerLogin(t *testing.T) {
+	dir := t.TempDir()
+	a := NewApp(&fakePRClient{}, prCfg("o/alpha")).
+		WithPRs(prs.ReviewStore{Dir: dir}, prs.LearnState{Path: dir + "/l.json"}, dir, context.Background())
+	m, _ := a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("P")})
+	m, _ = m.(App).Update(viewerLoadedMsg{login: "me"})
+	got := m.(App)
+	if got.viewer != "me" {
+		t.Errorf("viewer = %q, want me", got.viewer)
+	}
+	if got.top().(*prlist).viewer != "me" {
+		t.Error("the viewer message must also reach the PR list")
 	}
 }

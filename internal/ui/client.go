@@ -25,6 +25,14 @@ type GHClient interface {
 	OpenWeb(repo gh.RepoRef, id int64) error
 	ListOrgRepos(org string) ([]gh.RepoRef, error)
 	ListNamespaces() ([]string, error)
+
+	ViewerLogin() (string, error)
+	ListPRs(repo gh.RepoRef, mergedSince time.Time) ([]gh.PR, error)
+	PRChecks(repo gh.RepoRef, number int) ([]gh.PRCheck, error)
+	PRFeedback(repo gh.RepoRef, number int) (gh.PRFeedback, error)
+	PRDiff(repo gh.RepoRef, number int) (string, error)
+	CommitDiff(repo gh.RepoRef, sha string) (string, error)
+	OpenPRWeb(repo gh.RepoRef, number int) error
 }
 
 // ExplainService is the subset of *explain.Service the UI depends on (for

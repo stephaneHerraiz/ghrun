@@ -1,0 +1,258 @@
+package ui
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/stephaneHerraiz/ghrun/internal/config"
+	"github.com/stephaneHerraiz/ghrun/internal/gh"
+	"github.com/stephaneHerraiz/ghrun/internal/prs"
+)
+
+// fakePRClient implements GHClient for the PR screens: the embedded interface
+// is nil, so only the PR methods below may be called.
+type fakePRClient struct {
+	GHClient
+	viewer string
+	prs    map[string][]gh.PR // keyed "owner/name"
+	errs   map[string]error
+	opened []string // "owner/name#number" passed to OpenPRWeb
+}
+
+func (f *fakePRClient) ViewerLogin() (string, error) { return f.viewer, nil }
+
+func (f *fakePRClient) ListPRs(repo gh.RepoRef, _ time.Time) ([]gh.PR, error) {
+	if err := f.errs[repo.String()]; err != nil {
+		return nil, err
+	}
+	return f.prs[repo.String()], nil
+}
+
+func (f *fakePRClient) OpenPRWeb(repo gh.RepoRef, number int) error {
+	f.opened = append(f.opened, prKey(repo, number))
+	return nil
+}
+
+var (
+	repoA = gh.RepoRef{Owner: "o", Name: "alpha"}
+	repoB = gh.RepoRef{Owner: "o", Name: "beta"}
+)
+
+func prCfg(favs ...string) config.Config {
+	cfg := config.Default()
+	cfg.DefaultOrg = "o"
+	cfg.Favorites = favs
+	return cfg
+}
+
+func newTestPRList(t *testing.T, c GHClient, cfg config.Config) *prlist {
+	t.Helper()
+	dir := t.TempDir()
+	l, _ := newPRList(c, cfg, prs.ReviewStore{Dir: dir}, prs.LearnState{Path: dir + "/learned.json"})
+	return l
+}
+
+func feed(t *testing.T, s Screen, msgs ...tea.Msg) Screen {
+	t.Helper()
+	for _, m := range msgs {
+		s, _ = s.Update(m)
+	}
+	return s
+}
+
+func TestPRListGroupsAndFlags(t *testing.T) {
+	now := time.Now()
+	mine := gh.PR{Repo: repoA, Number: 1, Title: "my change", Author: "me", State: "OPEN",
+		CIState: "FAILURE", UpdatedAt: now}
+	toReview := gh.PR{Repo: repoB, Number: 2, Title: "their change", Author: "bob", State: "OPEN",
+		CIState: "SUCCESS", RequestedReviewers: []string{"me"}, UpdatedAt: now}
+	merged := gh.PR{Repo: repoB, Number: 3, Title: "old change", Author: "me", State: "MERGED",
+		MergedAt: now.Add(-48 * time.Hour), UpdatedAt: now.Add(-48 * time.Hour)}
+	quiet := gh.PR{Repo: repoA, Number: 4, Title: "quiet change", Author: "me", State: "OPEN",
+		CIState: "SUCCESS", UpdatedAt: now}
+
+	l := newTestPRList(t, &fakePRClient{}, prCfg("o/alpha", "o/beta"))
+	s := feed(t, l,
+		viewerLoadedMsg{login: "me"},
+		prsLoadedMsg{repo: repoA, prs: []gh.PR{mine, quiet}},
+		prsLoadedMsg{repo: repoB, prs: []gh.PR{toReview, merged}},
+	)
+	v := s.View()
+	for _, want := range []string{"Mine", "To review", "Recently merged", "alpha#1", "beta#2", "beta#3", "not learned"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("view missing %q:\n%s", want, v)
+		}
+	}
+	if strings.Index(v, "Mine") > strings.Index(v, "To review") ||
+		strings.Index(v, "To review") > strings.Index(v, "Recently merged") {
+		t.Errorf("groups out of order:\n%s", v)
+	}
+	if !strings.Contains(lineWith(v, "alpha#1"), "●") {
+		t.Errorf("CI-failing own PR must be flagged:\n%s", v)
+	}
+	if strings.Contains(lineWith(v, "alpha#4"), "●") {
+		t.Errorf("a PR needing nothing must not be flagged:\n%s", v)
+	}
+	// The cursor starts on the first row: its reasons are shown under the list.
+	if !strings.Contains(v, "CI failing") {
+		t.Errorf("cursor row reasons missing:\n%s", v)
+	}
+}
+
+func lineWith(view, needle string) string {
+	for _, ln := range strings.Split(view, "\n") {
+		if strings.Contains(ln, needle) {
+			return ln
+		}
+	}
+	return ""
+}
+
+func TestPRListKeepsOtherReposOnRepoError(t *testing.T) {
+	a1 := gh.PR{Repo: repoA, Number: 1, Title: "alpha one", Author: "me", State: "OPEN"}
+	b1 := gh.PR{Repo: repoB, Number: 7, Title: "beta seven", Author: "me", State: "OPEN"}
+
+	l := newTestPRList(t, &fakePRClient{}, prCfg("o/alpha", "o/beta"))
+	s := feed(t, l,
+		viewerLoadedMsg{login: "me"},
+		prsLoadedMsg{repo: repoA, prs: []gh.PR{a1}},
+		prsLoadedMsg{repo: repoB, prs: []gh.PR{b1}},
+	)
+	// A later refresh of alpha fails: its previous rows stay, the error goes
+	// to the footer, beta is untouched.
+	s, cmd := s.Update(prsLoadedMsg{repo: repoA, err: errorString("rate limited")})
+	if cmd == nil {
+		t.Fatal("a repo error must be reported")
+	}
+	em, ok := cmd().(errMsg)
+	if !ok || !strings.Contains(em.err.Error(), "rate limited") || !strings.Contains(em.err.Error(), "o/alpha") {
+		t.Fatalf("want an errMsg naming the repo, got %#v", cmd())
+	}
+	v := s.View()
+	if !strings.Contains(v, "alpha#1") || !strings.Contains(v, "beta#7") {
+		t.Errorf("both repos' rows must remain:\n%s", v)
+	}
+}
+
+func TestPRListRefreshUsesPRInterval(t *testing.T) {
+	l := newTestPRList(t, &fakePRClient{}, prCfg("o/alpha"))
+	start := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	clock := start
+	l.now = func() time.Time { return clock }
+	l.lastLoad = start
+
+	cmd, next := l.refresh()
+	if next != 60*time.Second {
+		t.Errorf("next = %v, want 60s (prs.refreshIntervalSeconds)", next)
+	}
+	if cmd != nil {
+		t.Error("no reload before the interval elapsed")
+	}
+
+	clock = start.Add(61 * time.Second)
+	cmd, next = l.refresh()
+	if cmd == nil {
+		t.Error("a reload is due once the interval elapsed")
+	}
+	if next != 60*time.Second {
+		t.Errorf("next = %v, want 60s", next)
+	}
+}
+
+func TestPRListEnterEmitsOpenDetail(t *testing.T) {
+	pr := gh.PR{Repo: repoA, Number: 9, Title: "x", Author: "me", State: "OPEN"}
+	l := newTestPRList(t, &fakePRClient{}, prCfg("o/alpha"))
+	s := feed(t, l, viewerLoadedMsg{login: "me"}, prsLoadedMsg{repo: repoA, prs: []gh.PR{pr}})
+
+	_, cmd := s.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("Enter on a row must emit a command")
+	}
+	m, ok := cmd().(openPRDetailMsg)
+	if !ok {
+		t.Fatalf("want openPRDetailMsg, got %T", cmd())
+	}
+	if m.row.PR.Number != 9 || m.row.Group != prs.GroupMine {
+		t.Errorf("wrong row: %+v", m.row)
+	}
+}
+
+func TestPRListOOpensPRInBrowser(t *testing.T) {
+	pr := gh.PR{Repo: repoA, Number: 9, Title: "x", Author: "me", State: "OPEN"}
+	fc := &fakePRClient{}
+	l := newTestPRList(t, fc, prCfg("o/alpha"))
+	s := feed(t, l, viewerLoadedMsg{login: "me"}, prsLoadedMsg{repo: repoA, prs: []gh.PR{pr}})
+
+	_, cmd := s.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")})
+	if cmd == nil {
+		t.Fatal("o must emit a command")
+	}
+	cmd()
+	if len(fc.opened) != 1 || fc.opened[0] != "o/alpha#9" {
+		t.Errorf("opened = %v, want [o/alpha#9]", fc.opened)
+	}
+}
+
+func TestPRListLoadsViewerAndEveryFavorite(t *testing.T) {
+	fc := &fakePRClient{viewer: "me", prs: map[string][]gh.PR{
+		"o/alpha": {{Repo: repoA, Number: 1, Author: "me", State: "OPEN"}},
+	}}
+	dir := t.TempDir()
+	_, cmd := newPRList(fc, prCfg("o/alpha", "o/beta"), prs.ReviewStore{Dir: dir}, prs.LearnState{Path: dir + "/l.json"})
+	msgs := runBatch(cmd)
+	var viewers, loads int
+	for _, m := range msgs {
+		switch m.(type) {
+		case viewerLoadedMsg:
+			viewers++
+		case prsLoadedMsg:
+			loads++
+		}
+	}
+	if viewers != 1 || loads != 2 {
+		t.Errorf("got %d viewer and %d PR loads, want 1 and 2 (%#v)", viewers, loads, msgs)
+	}
+}
+
+// runBatch executes a (possibly batched) command and collects its messages.
+func runBatch(cmd tea.Cmd) []tea.Msg {
+	if cmd == nil {
+		return nil
+	}
+	msg := cmd()
+	if b, ok := msg.(tea.BatchMsg); ok {
+		var out []tea.Msg
+		for _, c := range b {
+			out = append(out, runBatch(c)...)
+		}
+		return out
+	}
+	return []tea.Msg{msg}
+}
+
+func TestPRListNoFavoritesHint(t *testing.T) {
+	l := newTestPRList(t, &fakePRClient{}, prCfg())
+	if v := l.View(); !strings.Contains(v, "No favorites: add repos with f on the home screen.") {
+		t.Errorf("missing hint:\n%s", v)
+	}
+}
+
+func TestPRListShowsClaudeReviewState(t *testing.T) {
+	pr := gh.PR{Repo: repoA, Number: 5, Title: "x", Author: "me", State: "OPEN", HeadSHA: "abc"}
+	dir := t.TempDir()
+	store := prs.ReviewStore{Dir: dir}
+	if err := store.Save(repoA, 5, prs.ReviewMeta{HeadSHA: "abc"}, []byte("ok")); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := newPRList(&fakePRClient{}, prCfg("o/alpha"), store, prs.LearnState{Path: dir + "/l.json"})
+	s := feed(t, l, viewerLoadedMsg{login: "me"}, prsLoadedMsg{repo: repoA, prs: []gh.PR{pr}})
+	if !strings.Contains(lineWith(s.View(), "alpha#5"), "✓") {
+		t.Errorf("an up-to-date review must show ✓:\n%s", s.View())
+	}
+	l.running[prKey(repoA, 5)] = true
+	if !strings.Contains(lineWith(s.View(), "alpha#5"), "…") {
+		t.Errorf("a running review must show …:\n%s", s.View())
+	}
+}

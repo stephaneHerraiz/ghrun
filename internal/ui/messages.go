@@ -19,6 +19,7 @@ type pushMsg struct{ screen Screen }
 type gotoReposMsg struct{}
 type gotoWorkflowsMsg struct{}
 type gotoRunsMsg struct{}
+type gotoPRsMsg struct{}
 
 // Org-picker messages.
 type namespacesLoadedMsg struct {
