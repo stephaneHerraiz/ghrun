@@ -8,7 +8,7 @@ import (
 )
 
 const prFields = `number title url isDraft state author{login} headRefOid mergedAt updatedAt reviewDecision
-commits(last:1){nodes{commit{committedDate statusCheckRollup{state}}}}
+commits(last:1){nodes{commit{statusCheckRollup{state}}}}
 reviewRequests(first:20){nodes{requestedReviewer{__typename ... on User{login}}}}
 reviews(last:30){nodes{author{login} state submittedAt commit{oid}}}
 reviewThreads(first:100){nodes{isResolved comments(last:1){nodes{author{__typename login}}}}}`
@@ -36,7 +36,6 @@ type jsonPR struct {
 	Commits        struct {
 		Nodes []struct {
 			Commit struct {
-				CommittedDate     time.Time `json:"committedDate"`
 				StatusCheckRollup *struct {
 					State string `json:"state"`
 				} `json:"statusCheckRollup"`
@@ -92,7 +91,6 @@ func (j jsonPR) toPR(repo RepoRef) PR {
 	}
 	if len(j.Commits.Nodes) > 0 {
 		c := j.Commits.Nodes[0].Commit
-		p.HeadCommittedAt = c.CommittedDate
 		if c.StatusCheckRollup != nil {
 			p.CIState = c.StatusCheckRollup.State
 		}

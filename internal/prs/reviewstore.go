@@ -30,7 +30,6 @@ const (
 	ReviewStale
 	ReviewCurrent
 	ReviewFailed
-	ReviewRunning // set by the UI while a review runs, never stored
 )
 
 // ReviewStore keeps review outputs under <Dir>/<owner>/<name>/<number>/<headSHA>.md

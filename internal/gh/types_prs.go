@@ -25,7 +25,6 @@ type PR struct {
 	Draft               bool
 	State               string // OPEN | MERGED
 	HeadSHA             string
-	HeadCommittedAt     time.Time
 	MergedAt, UpdatedAt time.Time
 	ReviewDecision      string // APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | ""
 	CIState             string // SUCCESS | FAILURE | ERROR | PENDING | EXPECTED | "" (no checks)

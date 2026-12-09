@@ -11,7 +11,7 @@ const prsFixture = `{"data":{"repository":{
   "number":1,"title":"Open one","url":"https://github.com/o/r/pull/1","isDraft":true,"state":"OPEN",
   "author":{"login":"bob"},"headRefOid":"abc123","mergedAt":null,"updatedAt":"2026-12-08T10:00:00Z",
   "reviewDecision":"REVIEW_REQUIRED",
-  "commits":{"nodes":[{"commit":{"committedDate":"2026-12-07T09:00:00Z","statusCheckRollup":{"state":"FAILURE"}}}]},
+  "commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]},
   "reviewRequests":{"nodes":[{"requestedReviewer":{"__typename":"User","login":"me"}},{"requestedReviewer":{"__typename":"Team"}}]},
   "reviews":{"nodes":[{"author":{"login":"alice"},"state":"COMMENTED","submittedAt":"2026-12-07T12:00:00Z","commit":{"oid":"abc123"}},
                       {"author":{"login":"carol"},"state":"APPROVED","submittedAt":"2026-12-07T13:00:00Z","commit":null}]},
@@ -49,9 +49,6 @@ func TestListPRsParsesOpenAndMerged(t *testing.T) {
 	}
 	if len(p.Threads) != 1 || p.Threads[0].Resolved || p.Threads[0].LastAuthor != "alice" {
 		t.Errorf("threads: %+v", p.Threads)
-	}
-	if !p.HeadCommittedAt.Equal(time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)) {
-		t.Errorf("HeadCommittedAt: %v", p.HeadCommittedAt)
 	}
 	if len(p.Reviews) != 2 || p.Reviews[0].CommitOID != "abc123" || p.Reviews[1].CommitOID != "" || p.Reviews[1].State != "APPROVED" {
 		t.Errorf("reviews: %+v", p.Reviews)
@@ -101,7 +98,7 @@ func TestListPRsBotThreadAuthor(t *testing.T) {
 }
 
 func TestListPRsNoChecks(t *testing.T) {
-	commits := `{"commit":{"committedDate":"2026-12-07T09:00:00Z","statusCheckRollup":null}}`
+	commits := `{"commit":{"statusCheckRollup":null}}`
 	fake := (&fakeRunner{}).push(prFixtureWith(commits, ""), nil)
 	prs, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince)
 	if err != nil {
