@@ -38,7 +38,7 @@ func detailRow() prs.Row {
 
 func newTestPRDetail(t *testing.T, c GHClient, store prs.ReviewStore) *prdetail {
 	t.Helper()
-	d, _ := newPRDetail(c, detailRow(), store)
+	d, _ := newPRDetail(c, prCfg("o/alpha"), detailRow(), store)
 	return d
 }
 
@@ -205,7 +205,7 @@ func TestReviewViewReportsMissingFile(t *testing.T) {
 func TestPRDetailLoadsChecksAndFeedback(t *testing.T) {
 	fc := &fakePRDetailClient{checks: []gh.PRCheck{{Name: "build", State: "SUCCESS", RunID: 1}},
 		feedback: gh.PRFeedback{Author: "me"}}
-	_, cmd := newPRDetail(fc, detailRow(), prs.ReviewStore{Dir: t.TempDir()})
+	_, cmd := newPRDetail(fc, prCfg("o/alpha"), detailRow(), prs.ReviewStore{Dir: t.TempDir()})
 	var checks, feedback int
 	for _, m := range runBatch(cmd) {
 		switch m := m.(type) {

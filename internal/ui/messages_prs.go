@@ -130,3 +130,28 @@ func runReviewCmd(ctx context.Context, cfg config.Config, store prs.ReviewStore,
 		return reviewDoneMsg{key: k, meta: meta, err: err}
 	}
 }
+
+// prRowLoadedMsg carries a fresh copy of one pull request for its detail
+// screen; found is false when the repo's list no longer has it.
+type prRowLoadedMsg struct {
+	repo   gh.RepoRef
+	number int
+	pr     gh.PR
+	found  bool
+	err    error
+}
+
+// loadPRRowCmd re-reads one pull request through the repo's PR list.
+func loadPRRowCmd(c GHClient, repo gh.RepoRef, number int, mergedSince time.Time) tea.Cmd {
+	return func() tea.Msg {
+		list, err := c.ListPRs(repo, mergedSince)
+		msg := prRowLoadedMsg{repo: repo, number: number, err: err}
+		for _, pr := range list {
+			if pr.Number == number {
+				msg.pr, msg.found = pr, true
+				break
+			}
+		}
+		return msg
+	}
+}

@@ -270,11 +270,13 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.deliver(msg, isPRDetail(m.repo, m.number))
 	case prFeedbackLoadedMsg:
 		return a, a.deliver(msg, isPRDetail(m.repo, m.number))
+	case prRowLoadedMsg:
+		return a, a.deliver(msg, isPRDetail(m.repo, m.number))
 	case openPRDetailMsg:
 		repo := m.row.PR.Repo
 		a.repo = &repo
-		d, cmd := newPRDetail(a.client, m.row, a.prStore)
-		d.interval = prRefreshInterval(a.cfg)
+		d, cmd := newPRDetail(a.client, a.cfg, m.row, a.prStore)
+		d.viewer = a.viewer
 		d.reviewEnabled = a.cfg.Review.IsEnabled()
 		d.workspace = prclaude.ResolveWorkspace(repo, a.cfg.PRs.Workspaces, a.cfg.Chat.CloneRoots)
 		a.push(d)

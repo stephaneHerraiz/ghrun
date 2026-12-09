@@ -345,3 +345,70 @@ func TestPRListKeepsViewerErrorAcrossAutoRefresh(t *testing.T) {
 		t.Errorf("an automatic refresh must not hide the viewer error:\n%s", v)
 	}
 }
+
+func TestPRDetailRowRefreshMakesReviewStale(t *testing.T) {
+	store := prs.ReviewStore{Dir: t.TempDir()}
+	if err := store.Save(repoA, 12, prs.ReviewMeta{HeadSHA: "A"}, []byte("ok")); err != nil {
+		t.Fatal(err)
+	}
+	fc := &fakePRDetailClient{fakePRClient: fakePRClient{prs: map[string][]gh.PR{
+		"o/alpha": {{Repo: repoA, Number: 3, HeadSHA: "Z"}, reviewPR("B")},
+	}}}
+	d, cmd := newPRDetail(fc, prCfg("o/alpha"), prs.Row{Group: prs.GroupMine, PR: reviewPR("A")}, store)
+	d.viewer, d.reviewEnabled = "me", true
+	if !strings.Contains(d.View(), "up to date") {
+		t.Fatalf("the review of head A must be up to date at first:\n%s", d.View())
+	}
+
+	// The detail's load also refreshes its own PR: the author pushed B.
+	s := feed(t, d, msgOf[prRowLoadedMsg](t, cmd))
+	if v := s.View(); !strings.Contains(v, "stale") || strings.Contains(v, "up to date") {
+		t.Errorf("a review of an older head must show stale:\n%s", v)
+	}
+	_, vcmd := s.Update(key("v"))
+	if got := msgOf[reviewRequestMsg](t, vcmd).row.PR.HeadSHA; got != "B" {
+		t.Errorf("v must review the current head B, got %q", got)
+	}
+
+	// A load that fails, or no longer lists the PR, keeps the row.
+	s = feed(t, s, prRowLoadedMsg{repo: repoA, number: 12, err: errorString("boom")},
+		prRowLoadedMsg{repo: repoA, number: 12})
+	if got := s.(*prdetail).pr().HeadSHA; got != "B" {
+		t.Errorf("head = %q, want B kept", got)
+	}
+}
+
+func TestAppRoutesPRRowToBuriedDetail(t *testing.T) {
+	a, _ := newReviewApp(t, "claude")
+	a, _ = step(a, openPRDetailMsg{row: prs.Row{PR: reviewPR("A")}}, pushMsg{screen: stubScreen{"run"}},
+		prRowLoadedMsg{repo: repoA, number: 12, pr: reviewPR("B"), found: true})
+	if got := a.stack[len(a.stack)-2].(*prdetail).pr().HeadSHA; got != "B" {
+		t.Errorf("a buried detail must receive its row, head = %q", got)
+	}
+}
+
+func TestPRDetailConfirmationFitsTheTerminal(t *testing.T) {
+	a, store := newReviewApp(t, fakeClaudeBin(t, "echo LGTM"))
+	if err := store.Save(repoA, 12, prs.ReviewMeta{HeadSHA: "A"}, []byte("ok")); err != nil {
+		t.Fatal(err)
+	}
+	const height = 30
+	a, _ = step(a, tea.WindowSizeMsg{Width: 100, Height: height}, openPRDetailMsg{row: prs.Row{PR: reviewPR("A")}})
+	before := strings.Count(a.View(), "\n") + 1
+	_, cmd := step(a, key("v"))
+	a, cmd = step(a, msgOf[reviewRequestMsg](t, cmd))
+	a, _ = step(a, msgOf[reviewConfirmMsg](t, cmd))
+	v := a.View()
+	if !strings.Contains(v, confirmRerun) {
+		t.Fatalf("the detail must ask before re-running:\n%s", v)
+	}
+	// The question takes its line from the viewport: the view does not grow,
+	// so it still fits once the footer carries its banner lines too.
+	if n := strings.Count(v, "\n") + 1; n > height || n != before {
+		t.Errorf("view is %d lines with the question, %d without, terminal %d:\n%s", n, before, height, v)
+	}
+	a, _ = step(a, key("j"))
+	if n := strings.Count(a.View(), "\n") + 1; n != before {
+		t.Errorf("the viewport must grow back once the question is gone: %d lines, want %d", n, before)
+	}
+}

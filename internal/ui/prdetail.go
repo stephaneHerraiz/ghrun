@@ -23,7 +23,8 @@ const prChecksPage = 8
 // summaries, conversation — in one scrollable viewport.
 type prdetail struct {
 	client GHClient
-	row    prs.Row
+	cfg    config.Config
+	row    prs.Row // refreshed by every load, so its head SHA stays current
 	store  prs.ReviewStore
 
 	checks       []gh.PRCheck
@@ -40,6 +41,7 @@ type prdetail struct {
 	reviewPath  string // latest stored Claude review, "" when none
 
 	// Stamped by the App.
+	viewer        string             // classifies the refreshed row
 	reviewEnabled bool               // v is offered
 	running       bool               // a review of this PR is in progress
 	workspace     prclaude.Workspace // where the review runs
@@ -55,13 +57,14 @@ type prdetail struct {
 	lastLoad time.Time
 }
 
-func newPRDetail(c GHClient, row prs.Row, store prs.ReviewStore) (*prdetail, tea.Cmd) {
+func newPRDetail(c GHClient, cfg config.Config, row prs.Row, store prs.ReviewStore) (*prdetail, tea.Cmd) {
 	d := &prdetail{
 		client:    c,
+		cfg:       cfg,
 		row:       row,
 		store:     store,
 		checkList: listScroll{pageSize: prChecksPage},
-		interval:  prRefreshInterval(config.Default()),
+		interval:  prRefreshInterval(cfg),
 		now:       time.Now,
 	}
 	d.readReview()
@@ -85,7 +88,9 @@ func (d *prdetail) loadCmd() tea.Cmd {
 	d.lastLoad = d.now()
 	d.readReview()
 	pr := d.pr()
-	return tea.Batch(loadPRChecksCmd(d.client, pr.Repo, pr.Number),
+	since := d.now().Add(-time.Duration(d.cfg.PRs.MergedWindowDays) * 24 * time.Hour)
+	return tea.Batch(loadPRRowCmd(d.client, pr.Repo, pr.Number, since),
+		loadPRChecksCmd(d.client, pr.Repo, pr.Number),
 		loadPRFeedbackCmd(d.client, pr.Repo, pr.Number))
 }
 
@@ -115,6 +120,18 @@ func (d *prdetail) is(repo gh.RepoRef, number int) bool {
 
 func (d *prdetail) Update(msg tea.Msg) (Screen, tea.Cmd) {
 	switch m := msg.(type) {
+	case prRowLoadedMsg:
+		if !d.is(m.repo, m.number) || m.err != nil || !m.found {
+			return d, nil // keep the row we have
+		}
+		row := prs.Classify(m.pr, d.viewer)
+		if row.Group == prs.GroupNone {
+			row.Group = d.row.Group
+		}
+		d.row = row
+		d.readReview() // against the new head
+		d.layout()
+		return d, nil
 	case prChecksLoadedMsg:
 		if !d.is(m.repo, m.number) {
 			return d, nil
@@ -150,6 +167,7 @@ func (d *prdetail) Update(msg tea.Msg) (Screen, tea.Cmd) {
 	case reviewConfirmMsg:
 		if m.key == prKey(d.pr().Repo, d.pr().Number) {
 			d.confirm = true
+			d.layout() // the question takes a line from the viewport
 		}
 		return d, nil
 	case tea.WindowSizeMsg:
@@ -180,7 +198,10 @@ func (d *prdetail) selectedCheck() (gh.PRCheck, bool) {
 func (d *prdetail) handleKey(m tea.KeyMsg) (Screen, tea.Cmd) {
 	pr := d.pr()
 	confirm := d.confirm
-	d.confirm = false // any key answers the re-run question
+	if confirm {
+		d.confirm = false // any key answers the re-run question
+		d.layout()
+	}
 	switch m.String() {
 	case "up", "k":
 		d.checkList.up()
@@ -222,7 +243,7 @@ func (d *prdetail) layout() {
 	if !d.ready {
 		return
 	}
-	used := lipgloss.Height(d.topView()) + 3 // blank, blank, hints
+	used := lipgloss.Height(d.topView()) + 2 + lipgloss.Height(d.hints()) // blank, blank, hints
 	d.vp.Width = d.width
 	d.vp.Height = max(3, d.height-6-used) // 6: the App's breadcrumb and footer
 	d.vp.SetContent(d.activityView())
