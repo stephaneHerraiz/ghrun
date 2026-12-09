@@ -25,10 +25,11 @@ type prlist struct {
 	learned prs.LearnState
 	favs    []gh.RepoRef
 
-	viewer string
-	byRepo map[string][]gh.PR // last successful load per favorite ("owner/name")
-	loaded map[string]bool    // a load (successful or not) came back for this repo
-	rows   []prs.Row          // grouped and sorted, rebuilt on every load
+	viewer    string
+	viewerErr bool               // the last viewer load failed: shown until g retries
+	byRepo    map[string][]gh.PR // last successful load per favorite ("owner/name")
+	loaded    map[string]bool    // a load (successful or not) came back for this repo
+	rows      []prs.Row          // grouped and sorted, rebuilt on every load
 
 	// Per-row state read from disk when the rows are rebuilt, keyed by prKey.
 	review    map[string]prs.ReviewState
@@ -78,6 +79,7 @@ func (l *prlist) loadCmd() tea.Cmd {
 	}
 	cmds := make([]tea.Cmd, 0, len(l.favs)+1)
 	if l.viewer == "" {
+		l.viewerErr = false
 		cmds = append(cmds, loadViewerCmd(l.client))
 	}
 	days := l.cfg.PRs.MergedWindowDays
@@ -88,13 +90,7 @@ func (l *prlist) loadCmd() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-func (l *prlist) interval() time.Duration {
-	s := l.cfg.PRs.RefreshIntervalSeconds
-	if s < 1 {
-		s = 60
-	}
-	return time.Duration(s) * time.Second
-}
+func (l *prlist) interval() time.Duration { return prRefreshInterval(l.cfg) }
 
 // refresh reloads once the PR interval has elapsed since the last load. The
 // app's ticker runs at the runs' faster cadence; counting from the last load
@@ -113,9 +109,10 @@ func (l *prlist) Update(msg tea.Msg) (Screen, tea.Cmd) {
 	switch m := msg.(type) {
 	case viewerLoadedMsg:
 		if m.err != nil {
+			l.viewerErr = true
 			return l, func() tea.Msg { return errMsg{err: fmt.Errorf("reading your GitHub login: %w", m.err)} }
 		}
-		l.viewer = m.login
+		l.viewer, l.viewerErr = m.login, false
 		return l, l.rebuild()
 	case prsLoadedMsg:
 		key := m.repo.String()
@@ -279,6 +276,9 @@ func (l *prlist) View() string {
 		return "No favorites: add repos with f on the home screen."
 	}
 	if len(l.rows) == 0 {
+		if l.viewerErr {
+			return errStyle.Render("could not read your GitHub login — g to retry")
+		}
 		if l.viewer == "" || len(l.loaded) < len(l.favs) {
 			return "Loading pull requests…"
 		}
@@ -371,12 +371,12 @@ func (l *prlist) rowLine(row prs.Row, selected bool, L prLayout) string {
 	cells := []string{
 		padCell(flag, prFlagW),
 		text(prRef(pr), L.ref),
-		text(pr.Title, L.title),
+		text(cleanLine(pr.Title), L.title),
 	}
 	if L.author > 0 {
 		author := ""
 		if row.Group != prs.GroupMine {
-			author = pr.Author
+			author = cleanLine(pr.Author)
 		}
 		cells = append(cells, text(author, L.author))
 	}

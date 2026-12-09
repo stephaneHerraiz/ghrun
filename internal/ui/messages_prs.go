@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"os"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -48,4 +49,49 @@ func loadPRsCmd(c GHClient, repo gh.RepoRef, mergedSince time.Time) tea.Cmd {
 
 func openPRWebCmd(c GHClient, repo gh.RepoRef, number int) tea.Cmd {
 	return func() tea.Msg { return actionDoneMsg{err: c.OpenPRWeb(repo, number)} }
+}
+
+// prChecksLoadedMsg carries a pull request's CI checks for its detail screen.
+type prChecksLoadedMsg struct {
+	repo   gh.RepoRef
+	number int
+	checks []gh.PRCheck
+	err    error
+}
+
+// prFeedbackLoadedMsg carries a pull request's reviews, threads and
+// conversation for its detail screen.
+type prFeedbackLoadedMsg struct {
+	repo     gh.RepoRef
+	number   int
+	feedback gh.PRFeedback
+	err      error
+}
+
+// reviewLoadedMsg carries the text of a stored Claude review.
+type reviewLoadedMsg struct {
+	path string
+	text string
+	err  error
+}
+
+func loadPRChecksCmd(c GHClient, repo gh.RepoRef, number int) tea.Cmd {
+	return func() tea.Msg {
+		checks, err := c.PRChecks(repo, number)
+		return prChecksLoadedMsg{repo: repo, number: number, checks: checks, err: err}
+	}
+}
+
+func loadPRFeedbackCmd(c GHClient, repo gh.RepoRef, number int) tea.Cmd {
+	return func() tea.Msg {
+		fb, err := c.PRFeedback(repo, number)
+		return prFeedbackLoadedMsg{repo: repo, number: number, feedback: fb, err: err}
+	}
+}
+
+func loadReviewCmd(path string) tea.Cmd {
+	return func() tea.Msg {
+		b, err := os.ReadFile(path)
+		return reviewLoadedMsg{path: path, text: string(b), err: err}
+	}
 }

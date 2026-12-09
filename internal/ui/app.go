@@ -36,6 +36,11 @@ type App struct {
 	chatCacheDir string // empty: chat unavailable
 	suspended    bool   // true while an external process owns the terminal
 
+	// The single ticker chain: tickGen names the live chain (beats of older
+	// chains are dropped), tickDelay is the delay of its pending beat.
+	tickGen   int
+	tickDelay time.Duration
+
 	// Pull requests area (enabled by WithPRs).
 	prStore    prs.ReviewStore
 	prLearned  prs.LearnState
@@ -119,7 +124,36 @@ func (a App) Init() tea.Cmd {
 	case *orgpicker:
 		initCmd = s.initCmd()
 	}
-	return tea.Batch(initCmd, tickCmd(a.tickInterval()))
+	return tea.Batch(initCmd, tickCmd(a.tickGen, a.tickInterval()))
+}
+
+// retick is called when the visible screen changes. A slow screen (the PR
+// list polls every minute) may have pushed the pending beat far out; the
+// screen now on top must not wait that long for its first refresh. When the
+// pending beat is later than the base interval, a new chain starts at the base
+// interval and the old one is retired (its beat will be dropped), so exactly
+// one chain is ever live. Otherwise the pending beat is left alone.
+func (a *App) retick() tea.Cmd {
+	if a.suspended || a.tickDelay <= a.tickInterval() {
+		return nil
+	}
+	a.tickGen++
+	a.tickDelay = a.tickInterval()
+	return tickCmd(a.tickGen, a.tickDelay)
+}
+
+// deliver hands msg to the topmost stacked screen that match accepts, buried
+// or not, so a load that returns after another screen was pushed on top of
+// its own isn't lost. Dropped when no screen matches.
+func (a *App) deliver(msg tea.Msg, match func(Screen) bool) tea.Cmd {
+	for i := len(a.stack) - 1; i >= 0; i-- {
+		if match(a.stack[i]) {
+			ns, cmd := a.stack[i].Update(msg)
+			a.stack[i] = ns
+			return cmd
+		}
+	}
+	return nil
 }
 
 // push appends a screen to the top of the stack.
@@ -195,7 +229,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, tea.Quit
 		case keyBack:
 			a.pop()
-			return a, nil
+			return a, a.retick()
 		case keyHelp:
 			a.showHelp = !a.showHelp
 			return a, nil
@@ -222,7 +256,20 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.err == nil {
 			a.viewer = m.login
 		}
-		// fall through to the top screen below
+		return a, a.deliver(msg, isPRList)
+	case prsLoadedMsg:
+		return a, a.deliver(msg, isPRList)
+	case prChecksLoadedMsg:
+		return a, a.deliver(msg, isPRDetail(m.repo, m.number))
+	case prFeedbackLoadedMsg:
+		return a, a.deliver(msg, isPRDetail(m.repo, m.number))
+	case openPRDetailMsg:
+		repo := m.row.PR.Repo
+		a.repo = &repo
+		d, cmd := newPRDetail(a.client, m.row, a.prStore)
+		d.interval = prRefreshInterval(a.cfg)
+		a.push(d)
+		return a, tea.Batch(cmd, a.retick())
 
 	case orgSelectedMsg:
 		a.cfg.DefaultOrg = m.org
@@ -235,7 +282,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		dash, dashCmd := newDashboard(a.client, a.cfg)
 		a.repo = nil
 		a.stack = []Screen{a.show(dash)}
-		return a, tea.Batch(saveCmd, dashCmd)
+		return a, tea.Batch(saveCmd, dashCmd, a.retick())
 	case favoritesChangedMsg:
 		a.cfg.Favorites = m.favorites
 		if a.saveConfig != nil {
@@ -251,14 +298,14 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			rd.chatAvailable = a.chatEnabled()
 		}
 		a.push(m.screen)
-		return a, nil
+		return a, a.retick()
 	case explainRunMsg:
 		if a.explainSvc == nil {
 			return a, nil
 		}
 		es, cmd := newExplain(a.client, a.explainSvc, m.repo, m.id, m.detail)
 		a.push(es)
-		return a, cmd
+		return a, tea.Batch(cmd, a.retick())
 	case explainLogLoadedMsg, explainLocalMsg, explainClaudeMsg:
 		// Explain results must reach the explain screen even when it is
 		// buried (e.g. raw logs were opened while claude was thinking) —
@@ -278,7 +325,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.repo = &repo
 		runs, cmd := newRuns(a.client, repo, a.cfg.RunListLimit, a.cfg.ListPageSize)
 		a.push(runs)
-		return a, cmd
+		return a, tea.Batch(cmd, a.retick())
 	case chatRequestMsg:
 		if !a.chatEnabled() {
 			return a, nil
@@ -305,9 +352,16 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if r, ok := a.top().(refresher); ok {
 			reload, _ = r.refresh()
 		}
-		return a, tea.Batch(clear, reload, tickCmd(a.tickInterval()))
+		// A new chain: a beat of the old one may still be pending if the
+		// chat was shorter than its delay.
+		a.tickGen++
+		a.tickDelay = a.tickInterval()
+		return a, tea.Batch(clear, reload, tickCmd(a.tickGen, a.tickDelay))
 
 	case tickMsg:
+		if m.gen != a.tickGen {
+			return a, nil // a retired chain
+		}
 		if a.suspended {
 			return a, nil // chatDoneMsg restarts the chain
 		}
@@ -321,7 +375,8 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if next < time.Second {
 			next = time.Second
 		}
-		return a, tea.Batch(reload, tickCmd(next))
+		a.tickDelay = next
+		return a, tea.Batch(reload, tickCmd(a.tickGen, next))
 	case errMsg:
 		if m.err != nil {
 			a.errText = m.err.Error()
@@ -349,13 +404,13 @@ func (a App) handleGoto(msg tea.Msg) (tea.Model, tea.Cmd) {
 		s, cmd := a.homeScreen()
 		a.repo = nil
 		a.stack = []Screen{a.show(s)}
-		return a, cmd
+		return a, tea.Batch(cmd, a.retick())
 	case gotoPRsMsg:
 		l, cmd := newPRList(a.client, a.cfg, a.prStore, a.prLearned)
 		a.repo = nil // the list spans every favorite
 		a.stack = a.stack[:1]
 		a.push(l)
-		return a, cmd
+		return a, tea.Batch(cmd, a.retick())
 	case gotoWorkflowsMsg:
 		repo, ok := a.currentRepo()
 		if !ok {
@@ -364,7 +419,7 @@ func (a App) handleGoto(msg tea.Msg) (tea.Model, tea.Cmd) {
 		wf, cmd := newWorkflows(a.client, repo, a.cfg.ListPageSize)
 		a.stack = a.stack[:1]
 		a.push(wf)
-		return a, cmd
+		return a, tea.Batch(cmd, a.retick())
 	case gotoRunsMsg:
 		repo, ok := a.currentRepo()
 		if !ok {
@@ -373,7 +428,7 @@ func (a App) handleGoto(msg tea.Msg) (tea.Model, tea.Cmd) {
 		runs, cmd := newRuns(a.client, repo, a.cfg.RunListLimit, a.cfg.ListPageSize)
 		a.stack = a.stack[:1]
 		a.push(runs)
-		return a, cmd
+		return a, tea.Batch(cmd, a.retick())
 	}
 	return a, nil
 }
@@ -404,7 +459,7 @@ func (a App) footer() string {
 		}
 		if a.prsEnabled() {
 			lines[0] = "Navigation: [W] workflows · [U] runs · [R] repos (home) · [P] pull requests · esc back · q quit"
-			lines = append(lines, "PRs: Enter detail · o open web · g refresh")
+			lines = append(lines, "PRs: Enter detail · o open web · g refresh · detail: ↑/↓ checks · Enter run · pgup/pgdn scroll · w Claude review")
 		}
 		keys = strings.Join(append(lines, "? hide help"), "\n")
 	} else {
@@ -431,4 +486,17 @@ func (a App) View() string {
 	b.WriteString("\n\n")
 	b.WriteString(a.footer())
 	return b.String()
+}
+
+func isPRList(s Screen) bool {
+	_, ok := s.(*prlist)
+	return ok
+}
+
+// isPRDetail matches the detail screen of one pull request.
+func isPRDetail(repo gh.RepoRef, number int) func(Screen) bool {
+	return func(s Screen) bool {
+		d, ok := s.(*prdetail)
+		return ok && d.is(repo, number)
+	}
 }

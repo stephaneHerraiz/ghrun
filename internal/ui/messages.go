@@ -125,11 +125,13 @@ type runFoundMsg struct {
 	err     error
 }
 type actionDoneMsg struct{ err error } // rerun/cancel completed
-type tickMsg time.Time
+// tickMsg is one beat of the App's ticker. gen identifies the chain that
+// scheduled it: the App drops beats of a chain it has replaced.
+type tickMsg struct{ gen int }
 
-// tickCmd schedules a tick after d.
-func tickCmd(d time.Duration) tea.Cmd {
-	return tea.Tick(d, func(t time.Time) tea.Msg { return tickMsg(t) })
+// tickCmd schedules a tick of chain gen after d.
+func tickCmd(gen int, d time.Duration) tea.Cmd {
+	return tea.Tick(d, func(time.Time) tea.Msg { return tickMsg{gen: gen} })
 }
 
 // --- async command helpers (one per client call) ---

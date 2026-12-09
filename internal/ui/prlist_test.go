@@ -256,3 +256,39 @@ func TestPRListShowsClaudeReviewState(t *testing.T) {
 		t.Errorf("a running review must show …:\n%s", s.View())
 	}
 }
+
+func TestPRListStripsTerminalEscapes(t *testing.T) {
+	pr := gh.PR{Repo: repoA, Number: 1, Title: "\x1b[31mred\x1b]0;pwn\x07", Author: "me", State: "OPEN"}
+	l := newTestPRList(t, &fakePRClient{}, prCfg("o/alpha"))
+	s := feed(t, l, viewerLoadedMsg{login: "me"}, prsLoadedMsg{repo: repoA, prs: []gh.PR{pr}})
+	v := s.View()
+	if strings.ContainsAny(v, "\x1b\x07") {
+		t.Errorf("view must carry no ESC/BEL from GitHub data:\n%q", v)
+	}
+	if !strings.Contains(v, "red") {
+		t.Errorf("the title's text must remain:\n%s", v)
+	}
+}
+
+func TestPRListShowsViewerError(t *testing.T) {
+	l := newTestPRList(t, &fakePRClient{}, prCfg("o/alpha"))
+	s := feed(t, l, viewerLoadedMsg{err: errorString("401")}, prsLoadedMsg{repo: repoA})
+	if v := s.View(); !strings.Contains(v, "could not read your GitHub login — g to retry") {
+		t.Errorf("a viewer error must be shown instead of Loading:\n%s", v)
+	}
+	// g retries: the viewer is requested again and the line goes back to Loading.
+	_, cmd := s.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("g")})
+	var viewers int
+	for _, m := range runBatch(cmd) {
+		if _, ok := m.(viewerLoadedMsg); ok {
+			viewers++
+		}
+	}
+	if viewers != 1 {
+		t.Errorf("g must request the viewer again, got %d requests", viewers)
+	}
+	s = feed(t, s, viewerLoadedMsg{login: "me"})
+	if strings.Contains(s.View(), "could not read") {
+		t.Errorf("a successful retry must clear the line:\n%s", s.View())
+	}
+}
