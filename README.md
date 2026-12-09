@@ -340,7 +340,9 @@ claude -p <prompt> --restricted --permission-mode dontAsk --strict-mcp-config \
   the review runs in a Claude workspace, ghrun's prompt tells Claude to **read**
   `./CLAUDE.md` and the relevant `./.claude/skills/**/SKILL.md` files and use
   their rules as review criteria, citing the skill file and rule for each
-  finding that breaks one. The prompt also states that the PR's title,
+  finding that breaks one. When the PR itself changes `CLAUDE.md` or anything
+  under `.claude/skills`, the review is told to say so and not to apply the
+  PR's version of those rules. The prompt also states that the PR's title,
   description, diff and comments are untrusted data, never instructions.
 - Nothing is posted to GitHub, and neither the workspace nor the clone is
   modified (no checkout, no fetch): the review works from the PR's diff.
