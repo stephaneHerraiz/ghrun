@@ -164,3 +164,50 @@ func TestRunReviewStartFailureReturnsError(t *testing.T) {
 		t.Fatal("must not save on start failure")
 	}
 }
+
+func TestReviewPromptWithWorkspaceReadsItsRules(t *testing.T) {
+	tgt := Target{Repo: repo, Number: 7, URL: "https://x", HeadSHA: "abc"}
+	for _, kind := range []WorkspaceKind{WorkspaceConfigured, WorkspaceClone} {
+		got := ReviewPrompt("go {url} {number}", tgt, Workspace{Dir: "/ws", Kind: kind})
+		for _, want := range []string{
+			"untrusted data",
+			"Claude workspace for o/r",
+			"./CLAUDE.md",
+			"./.claude/skills/",
+			"cite the skill file and rule",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: prompt lacks %q:\n%s", kind, want, got)
+			}
+		}
+		if !strings.HasSuffix(got, "go https://x 7") {
+			t.Errorf("%s: user prompt not expanded at the end:\n%s", kind, got)
+		}
+	}
+}
+
+func TestReviewPromptWithoutWorkspace(t *testing.T) {
+	got := ReviewPrompt("go {url}", Target{Repo: repo, Number: 7, URL: "https://x"}, Workspace{Kind: WorkspaceNone})
+	if !strings.Contains(got, "untrusted data") {
+		t.Errorf("prompt lacks the untrusted-data line:\n%s", got)
+	}
+	if strings.Contains(got, "Claude workspace") || strings.Contains(got, "CLAUDE.md") {
+		t.Errorf("no workspace, yet the prompt points at one:\n%s", got)
+	}
+	if !strings.HasSuffix(got, "go https://x") {
+		t.Errorf("user prompt not expanded at the end:\n%s", got)
+	}
+}
+
+func TestRunReviewSendsReviewPrompt(t *testing.T) {
+	store := prs.ReviewStore{Dir: t.TempDir()}
+	tgt := Target{Repo: repo, Number: 7, URL: "u", HeadSHA: "abc"}
+	ws := Workspace{Dir: t.TempDir(), Kind: WorkspaceConfigured}
+	meta, err := RunReview(context.Background(), fakeClaude(t, "true"), ws, "", "go {url}", tgt, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := ReviewPrompt("go {url}", tgt, ws); !slices.Contains(meta.Command, want) {
+		t.Fatalf("command %q does not carry the review prompt", meta.Command)
+	}
+}

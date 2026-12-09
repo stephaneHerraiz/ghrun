@@ -132,7 +132,10 @@ state comes from GraphQL (`reviewThreads.isResolved`) — REST does not expose i
   head SHA.
 - Several reviews may run at once (one per PR); they survive navigating away but not quitting ghrun.
 - **The review sees the learned rules** because it runs where they are written: the same workspace as the learn
-  flow. The point of learning is that a problem is not repeated, so the next review checks against them.
+  flow. The point of learning is that a problem is not repeated, so the next review checks against them. *(R21:
+  the review runs with `--restricted`, which loads neither `CLAUDE.md` nor skills, so ghrun's prompt has Claude
+  read `./CLAUDE.md` and the relevant `./.claude/skills/**/SKILL.md` as review criteria instead, citing the rule
+  each finding breaks.)*
 
 ### Learn from a PR
 
