@@ -91,6 +91,20 @@ func TestGatherThreadRepliesAttached(t *testing.T) {
 	}
 }
 
+func TestGatherDropsIgnoredAuthorsFromReplies(t *testing.T) {
+	th := gh.Thread{Path: "a.go", Comments: []gh.Comment{cm("bob", "why?", 1), cm("Copilot", "IGNORED", 2), cm("me", "because", 3)}}
+	got := Gather(gh.PRFeedback{Author: "me", Threads: []gh.Thread{th}}, "me", time.Time{}, []string{"copilot"})
+	if len(got) != 1 {
+		t.Fatalf("got %+v", got)
+	}
+	if len(got[0].Replies) != 1 || got[0].Replies[0].Body != "because" {
+		t.Errorf("replies: %+v", got[0].Replies)
+	}
+	if len(th.Comments) != 3 {
+		t.Errorf("feedback modified: %+v", th.Comments)
+	}
+}
+
 func TestGatherFollowUpsAfterRemarkCapped(t *testing.T) {
 	var commits []gh.PRCommit
 	for h := 0; h <= 8; h++ {

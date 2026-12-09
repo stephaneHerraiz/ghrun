@@ -25,18 +25,22 @@ type Remark struct {
 
 // Gather extracts the remarks directed at the work of a pull request: on a PR
 // authored by viewer the remarks of others, otherwise the viewer's own. Bots,
-// ignored authors, comments not after cutoff and empty bodies are dropped.
+// ignored authors, comments not after cutoff and empty bodies are dropped;
+// ignored authors are dropped from thread replies too.
 // Remarks are sorted by CreatedAt ascending.
 func Gather(fb gh.PRFeedback, viewer string, cutoff time.Time, ignore []string) []Remark {
 	own := strings.EqualFold(fb.Author, viewer)
-	ok := func(c gh.Comment) bool {
-		if c.IsBot || !c.CreatedAt.After(cutoff) || strings.TrimSpace(c.Body) == "" {
-			return false
-		}
+	ignored := func(author string) bool {
 		for _, ig := range ignore {
-			if strings.EqualFold(ig, c.Author) {
-				return false
+			if strings.EqualFold(ig, author) {
+				return true
 			}
+		}
+		return false
+	}
+	ok := func(c gh.Comment) bool {
+		if c.IsBot || !c.CreatedAt.After(cutoff) || strings.TrimSpace(c.Body) == "" || ignored(c.Author) {
+			return false
 		}
 		fromViewer := strings.EqualFold(c.Author, viewer)
 		if own {
@@ -55,8 +59,14 @@ func Gather(fb gh.PRFeedback, viewer string, cutoff time.Time, ignore []string) 
 			continue
 		}
 		c := th.Comments[0]
+		var replies []gh.Comment
+		for _, r := range th.Comments[1:] {
+			if !ignored(r.Author) {
+				replies = append(replies, r)
+			}
+		}
 		out = append(out, Remark{Kind: "thread", Author: c.Author, Body: c.Body, CreatedAt: c.CreatedAt,
-			Path: th.Path, Line: th.Line, DiffHunk: th.DiffHunk, Replies: th.Comments[1:], Resolved: th.Resolved})
+			Path: th.Path, Line: th.Line, DiffHunk: th.DiffHunk, Replies: replies, Resolved: th.Resolved})
 	}
 	for _, c := range fb.Conversation {
 		if ok(c) {
