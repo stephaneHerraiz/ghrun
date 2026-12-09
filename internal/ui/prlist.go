@@ -43,6 +43,10 @@ type prlist struct {
 	// confirm is the prKey of the row whose up-to-date review v would
 	// re-run: a second v confirms, any other key cancels.
 	confirm string
+	// learnConfirm is the prKey of the row whose unanswered threads L asked
+	// about, with their count: a second L learns anyway.
+	learnConfirm    string
+	learnUnanswered int
 
 	width int
 	listScroll
@@ -138,6 +142,11 @@ func (l *prlist) Update(msg tea.Msg) (Screen, tea.Cmd) {
 			l.confirm = m.key
 		}
 		return l, nil
+	case learnConfirmMsg:
+		if row, ok := l.selected(); ok && prKey(row.PR.Repo, row.PR.Number) == m.key {
+			l.learnConfirm, l.learnUnanswered = m.key, m.unanswered
+		}
+		return l, nil
 	case tea.WindowSizeMsg:
 		l.width = m.Width
 		return l, nil
@@ -158,8 +167,8 @@ func (l *prlist) selected() (prs.Row, bool) {
 }
 
 func (l *prlist) handleKey(m tea.KeyMsg) (Screen, tea.Cmd) {
-	confirm := l.confirm
-	l.confirm = "" // any key answers the re-run question
+	confirm, learnConfirm := l.confirm, l.learnConfirm
+	l.confirm, l.learnConfirm = "", "" // any key answers the pending question
 	switch m.String() {
 	case "up", "k":
 		l.up()
@@ -172,6 +181,15 @@ func (l *prlist) handleKey(m tea.KeyMsg) (Screen, tea.Cmd) {
 		if row, ok := l.selected(); ok && l.cfg.Review.IsEnabled() {
 			force := confirm == prKey(row.PR.Repo, row.PR.Number)
 			return l, func() tea.Msg { return reviewRequestMsg{row: row, force: force} }
+		}
+	case "c":
+		if row, ok := l.selected(); ok && l.cfg.Chat.IsEnabled() {
+			return l, func() tea.Msg { return prChatRequestMsg{row: row} }
+		}
+	case "L":
+		if row, ok := l.selected(); ok && l.cfg.Learn.IsEnabled() {
+			confirmed := learnConfirm == prKey(row.PR.Repo, row.PR.Number)
+			return l, func() tea.Msg { return learnRequestMsg{row: row, confirmed: confirmed} }
 		}
 	case "enter":
 		if row, ok := l.selected(); ok {
@@ -209,18 +227,7 @@ func (l *prlist) rebuild() tea.Cmd {
 	l.rows = rows
 
 	l.readReviews()
-	var learnErr error
-	l.isLearned = map[string]bool{}
-	for _, row := range rows {
-		k := prKey(row.PR.Repo, row.PR.Number)
-		if row.Group == prs.GroupMerged {
-			_, ok, err := l.learned.Get(row.PR.Repo, row.PR.Number)
-			if err != nil && learnErr == nil {
-				learnErr = err
-			}
-			l.isLearned[k] = ok
-		}
-	}
+	learnErr := l.readLearned()
 
 	l.cursor = 0
 	for i, row := range rows {
@@ -237,6 +244,21 @@ func (l *prlist) rebuild() tea.Cmd {
 	return nil
 }
 
+// readLearned re-reads which rows were learned from, returning the first
+// error met.
+func (l *prlist) readLearned() error {
+	var learnErr error
+	l.isLearned = map[string]bool{}
+	for _, row := range l.rows {
+		_, ok, err := l.learned.Get(row.PR.Repo, row.PR.Number)
+		if err != nil && learnErr == nil {
+			learnErr = err
+		}
+		l.isLearned[prKey(row.PR.Repo, row.PR.Number)] = ok
+	}
+	return learnErr
+}
+
 // readReviews re-reads every row's Claude review state from the store.
 func (l *prlist) readReviews() {
 	l.review = make(map[string]prs.ReviewState, len(l.rows))
@@ -246,7 +268,8 @@ func (l *prlist) readReviews() {
 }
 
 // prLayout holds the column widths of the PR table; a zero width drops the
-// column (author and learn only exist when some row uses them).
+// column (author and learn only exist when some row uses them: learn when a
+// merged row can be learned from, or some row was).
 type prLayout struct{ ref, title, author, learn int }
 
 const (
@@ -314,7 +337,7 @@ func (l *prlist) View() string {
 	for _, r := range l.rows {
 		refW = max(refW, ansi.StringWidth(prRef(r.PR)))
 		author = author || r.Group != prs.GroupMine
-		learn = learn || r.Group == prs.GroupMerged
+		learn = learn || r.Group == prs.GroupMerged || l.isLearned[prKey(r.PR.Repo, r.PR.Number)]
 	}
 	total := len(l.rows)
 	offset, win := l.windowBounds(total)
@@ -347,11 +370,20 @@ func (l *prlist) View() string {
 	if l.confirm != "" {
 		b.WriteString("\n" + runStyle.Render(reviewConfirmText) + "\n")
 	}
-	review := ""
-	if l.cfg.Review.IsEnabled() {
-		review = "  ·  v review with Claude"
+	if l.learnConfirm != "" {
+		b.WriteString("\n" + runStyle.Render(learnConfirmText(l.learnUnanswered)) + "\n")
 	}
-	b.WriteString("\n[Enter] detail" + review + "  ·  o web  ·  g refresh")
+	actions := ""
+	if l.cfg.Review.IsEnabled() {
+		actions += "  ·  v review with Claude"
+	}
+	if l.cfg.Chat.IsEnabled() {
+		actions += "  ·  c chat"
+	}
+	if l.cfg.Learn.IsEnabled() {
+		actions += "  ·  L learn"
+	}
+	b.WriteString("\n[Enter] detail" + actions + "  ·  o web  ·  g refresh")
 	return b.String()
 }
 
@@ -420,11 +452,11 @@ func (l *prlist) rowLine(row prs.Row, selected bool, L prLayout) string {
 	)
 	if L.learn > 0 {
 		learn := ""
-		if row.Group == prs.GroupMerged {
+		switch {
+		case l.isLearned[k]:
+			learn = "learned"
+		case row.Group == prs.GroupMerged:
 			learn = "not learned"
-			if l.isLearned[k] {
-				learn = "learned"
-			}
 		}
 		cells = append(cells, padCell(learn, L.learn))
 	}

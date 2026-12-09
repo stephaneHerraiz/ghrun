@@ -279,11 +279,34 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		d.viewer = a.viewer
 		d.reviewEnabled = a.cfg.Review.IsEnabled()
 		d.workspace = prclaude.ResolveWorkspace(repo, a.cfg.PRs.Workspaces, a.cfg.Chat.CloneRoots)
+		d.learned = a.prLearned
+		d.readLearned()
 		a.push(d)
 		a.syncReviews(false)
 		return a, tea.Batch(cmd, a.retick())
 	case reviewRequestMsg:
 		return a, a.requestReview(m)
+	case prChatRequestMsg:
+		return a, a.requestPRChat(m)
+	case learnRequestMsg:
+		return a, a.requestLearn(m)
+	case learnReadyMsg:
+		// Like chatReadyMsg: claude owns the terminal, the ticker is parked.
+		a.suspended = true
+		key, cutoff := m.key, m.cutoff
+		return a, tea.ExecProcess(m.cmd, func(err error) tea.Msg {
+			return learnDoneMsg{key: key, cutoff: cutoff, err: err}
+		})
+	case learnDoneMsg:
+		if err := a.recordLearn(m); err != nil {
+			a.errText = err.Error()
+		} else {
+			a.noteText = "learned from " + m.key
+		}
+		return a, tea.Batch(tea.Tick(errBannerTTL, func(time.Time) tea.Msg { return clearErrMsg{} }), a.resume())
+	case noteMsg:
+		a.noteText = m.text
+		return a, tea.Tick(errBannerTTL, func(time.Time) tea.Msg { return clearErrMsg{} })
 	case reviewDoneMsg:
 		delete(a.reviewing, m.key)
 		a.syncReviews(true)
@@ -365,7 +388,6 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.suspended = true
 		return a, tea.ExecProcess(m.cmd, func(err error) tea.Msg { return chatDoneMsg{err: err} })
 	case chatDoneMsg:
-		a.suspended = false
 		var clear tea.Cmd
 		if m.err != nil {
 			// Set the banner here rather than emitting an errMsg: the ticker
@@ -374,15 +396,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.errText = fmt.Errorf("chat: %w", m.err).Error()
 			clear = tea.Tick(errBannerTTL, func(time.Time) tea.Msg { return clearErrMsg{} })
 		}
-		var reload tea.Cmd
-		if r, ok := a.top().(refresher); ok {
-			reload, _ = r.refresh()
-		}
-		// A new chain: a beat of the old one may still be pending if the
-		// chat was shorter than its delay.
-		a.tickGen++
-		a.tickDelay = a.tickInterval()
-		return a, tea.Batch(clear, reload, tickCmd(a.tickGen, a.tickDelay))
+		return a, tea.Batch(clear, a.resume())
 
 	case tickMsg:
 		if m.gen != a.tickGen {
@@ -448,6 +462,102 @@ func (a *App) requestReview(m reviewRequestMsg) tea.Cmd {
 	a.syncReviews(false)
 	tmpDir := filepath.Join(a.prStateDir, "tmp")
 	return runReviewCmd(a.prCtx, a.cfg, a.prStore, tmpDir, m.row)
+}
+
+// resume takes the terminal back after claude exited: it reloads the top
+// screen and starts a new tick chain — a beat of the old one may still be
+// pending if the session was shorter than its delay.
+func (a *App) resume() tea.Cmd {
+	a.suspended = false
+	var reload tea.Cmd
+	if r, ok := a.top().(refresher); ok {
+		reload, _ = r.refresh()
+	}
+	a.tickGen++
+	a.tickDelay = a.tickInterval()
+	return tea.Batch(reload, tickCmd(a.tickGen, a.tickDelay))
+}
+
+// detailFeedback returns the feedback a stacked detail of pr already loaded,
+// or nil when there is none.
+func (a App) detailFeedback(pr gh.PR) *gh.PRFeedback {
+	for _, s := range a.stack {
+		if d, ok := s.(*prdetail); ok && d.is(pr.Repo, pr.Number) && d.feedbackOK {
+			fb := d.feedback
+			return &fb
+		}
+	}
+	return nil
+}
+
+// requestPRChat gates a PR chat request and, when it passes, prepares the
+// claude session in the repo's Claude workspace.
+func (a *App) requestPRChat(m prChatRequestMsg) tea.Cmd {
+	if !a.prsEnabled() || !a.cfg.Chat.IsEnabled() {
+		return nil
+	}
+	pr := m.row.PR
+	if _, err := exec.LookPath(a.cfg.Chat.ClaudeCmd); err != nil {
+		return func() tea.Msg { return errMsg{err: fmt.Errorf("chat unavailable: %w", err)} }
+	}
+	ws := prclaude.ResolveWorkspace(pr.Repo, a.cfg.PRs.Workspaces, a.cfg.Chat.CloneRoots)
+	tmpDir := filepath.Join(a.prStateDir, "tmp")
+	return prChatCmd(a.client, a.cfg, a.prStore, a.prStateDir, tmpDir, m.row, ws, a.detailFeedback(pr))
+}
+
+// requestLearn gates a learn request: claude and a workspace are required,
+// and an open PR with unanswered threads asks first. When it passes, the
+// remarks are gathered and the session prepared in the background.
+func (a *App) requestLearn(m learnRequestMsg) tea.Cmd {
+	if !a.prsEnabled() || !a.cfg.Learn.IsEnabled() {
+		return nil
+	}
+	fail := func(err error) tea.Cmd { return func() tea.Msg { return errMsg{err: err} } }
+	pr := m.row.PR
+	if _, err := exec.LookPath(a.cfg.Learn.ClaudeCmd); err != nil {
+		return fail(fmt.Errorf("learn unavailable: %w", err))
+	}
+	ws := prclaude.ResolveWorkspace(pr.Repo, a.cfg.PRs.Workspaces, a.cfg.Chat.CloneRoots)
+	if ws.Kind == prclaude.WorkspaceNone {
+		return fail(fmt.Errorf("learn: no workspace for %s — set prs.workspaces[%q] or clone it under chat.cloneRoots",
+			pr.Repo, pr.Repo.String()))
+	}
+	if a.viewer == "" {
+		return fail(errors.New("learn: your GitHub login is not loaded yet"))
+	}
+	if !m.confirmed && pr.State == "OPEN" && m.row.Unanswered > 0 {
+		k, n := prKey(pr.Repo, pr.Number), m.row.Unanswered
+		return func() tea.Msg { return learnConfirmMsg{key: k, unanswered: n} }
+	}
+	tmpDir := filepath.Join(a.prStateDir, "tmp")
+	return prLearnCmd(a.client, a.cfg, a.prLearned, a.viewer, a.prStateDir, tmpDir, m.row, ws, a.detailFeedback(pr))
+}
+
+// recordLearn records a successful learn session and refreshes the learn
+// state the PR screens show. A failed session records nothing.
+func (a *App) recordLearn(m learnDoneMsg) error {
+	if m.err != nil {
+		return fmt.Errorf("learn: %w", m.err)
+	}
+	repo, number, err := parsePRKey(m.key)
+	if err != nil {
+		return fmt.Errorf("learn: %w", err)
+	}
+	if err := a.prLearned.Put(repo, number, prs.LearnEntry{Cutoff: m.cutoff, LearnedAt: time.Now()}); err != nil {
+		return fmt.Errorf("recording the learn of %s: %w", m.key, err)
+	}
+	for _, s := range a.stack {
+		switch s := s.(type) {
+		case *prlist:
+			if err := s.readLearned(); err != nil {
+				return fmt.Errorf("reading learned PRs: %w", err)
+			}
+		case *prdetail:
+			s.readLearned()
+			s.layout()
+		}
+	}
+	return nil
 }
 
 // syncReviews stamps the reviews in progress onto the stacked PR screens and,
@@ -536,7 +646,14 @@ func (a App) footer() string {
 		}
 		if a.prsEnabled() {
 			lines[0] = "Navigation: [W] workflows · [U] runs · [R] repos (home) · [P] pull requests · esc back · q quit"
-			lines = append(lines, "PRs: Enter detail · v review with Claude · o open web · g refresh · detail: ↑/↓ checks · Enter run · pgup/pgdn scroll · w Claude review")
+			handover := ""
+			if a.cfg.Chat.IsEnabled() {
+				handover += " · c chat"
+			}
+			if a.cfg.Learn.IsEnabled() {
+				handover += " · L learn"
+			}
+			lines = append(lines, "PRs: Enter detail · v review with Claude"+handover+" · o open web · g refresh · detail: ↑/↓ checks · Enter run · pgup/pgdn scroll · w Claude review")
 		}
 		keys = strings.Join(append(lines, "? hide help"), "\n")
 	} else {

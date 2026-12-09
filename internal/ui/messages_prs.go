@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
+	"strconv"
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -154,4 +157,152 @@ func loadPRRowCmd(c GHClient, repo gh.RepoRef, number int, mergedSince time.Time
 		}
 		return msg
 	}
+}
+
+// noteMsg puts a non-error notice in the footer.
+type noteMsg struct{ text string }
+
+// prChatRequestMsg asks the App to hand the terminal to claude to discuss
+// row's pull request.
+type prChatRequestMsg struct{ row prs.Row }
+
+// learnRequestMsg asks the App to learn from the human review remarks of
+// row's pull request. confirmed answers the "threads unanswered" question.
+type learnRequestMsg struct {
+	row       prs.Row
+	confirmed bool
+}
+
+// learnConfirmMsg tells the screen that sent a learn request that the PR
+// still has unanswered threads: it asks the user before learning.
+type learnConfirmMsg struct {
+	key        string
+	unanswered int
+}
+
+// learnReadyMsg carries the claude learn session the App hands to
+// tea.ExecProcess; cutoff is the newest remark it was given.
+type learnReadyMsg struct {
+	cmd    *exec.Cmd
+	key    string
+	cutoff time.Time
+}
+
+// learnDoneMsg reports that the learn session of the PR keyed "owner/name#n"
+// ended; a nil err records the PR as learned up to cutoff.
+type learnDoneMsg struct {
+	key    string
+	cutoff time.Time
+	err    error
+}
+
+// learnConfirmText asks before learning from a PR whose threads are still
+// being discussed.
+func learnConfirmText(unanswered int) string {
+	threads := "threads"
+	if unanswered == 1 {
+		threads = "thread"
+	}
+	return fmt.Sprintf("%d %s unanswered — L again to learn anyway", unanswered, threads)
+}
+
+// maxLearnCommits bounds the follow-up commits whose diff a learn fetches.
+const maxLearnCommits = 20
+
+// prChatCmd gathers a pull request's diff and feedback (best effort: a failed
+// piece is passed empty) and builds the claude chat about it. feedback, when
+// non-nil, is reused instead of fetched.
+func prChatCmd(c GHClient, cfg config.Config, store prs.ReviewStore, baseDir, tmpDir string,
+	row prs.Row, ws prclaude.Workspace, feedback *gh.PRFeedback) tea.Cmd {
+	pr := row.PR
+	t := prclaude.Target{Repo: pr.Repo, Number: pr.Number, URL: pr.URL, HeadSHA: pr.HeadSHA}
+	return func() tea.Msg {
+		diff, _ := c.PRDiff(pr.Repo, pr.Number)
+		var fb gh.PRFeedback
+		if feedback != nil {
+			fb = *feedback
+		} else if got, err := c.PRFeedback(pr.Repo, pr.Number); err == nil {
+			fb = got
+		}
+		reviewPath, _, _ := store.Latest(pr.Repo, pr.Number)
+		s, err := prclaude.PrepareChat(baseDir, t, ws, diff, fb, reviewPath)
+		if err != nil {
+			return errMsg{err: fmt.Errorf("chat: %w", err)}
+		}
+		cmd, err := prclaude.Command(cfg.Chat.ClaudeCmd, s, tmpDir)
+		if err != nil {
+			return errMsg{err: fmt.Errorf("chat: %w", err)}
+		}
+		return chatReadyMsg{cmd: cmd}
+	}
+}
+
+// prLearnCmd gathers the remarks newer than the PR's learn cutoff, the diffs
+// of the commits that followed them, and builds the claude learn session.
+// feedback, when non-nil, is reused instead of fetched.
+func prLearnCmd(c GHClient, cfg config.Config, learned prs.LearnState, viewer, baseDir, tmpDir string,
+	row prs.Row, ws prclaude.Workspace, feedback *gh.PRFeedback) tea.Cmd {
+	pr := row.PR
+	t := prclaude.Target{Repo: pr.Repo, Number: pr.Number, URL: pr.URL, HeadSHA: pr.HeadSHA}
+	k := prKey(pr.Repo, pr.Number)
+	return func() tea.Msg {
+		fail := func(err error) tea.Msg { return errMsg{err: fmt.Errorf("learn: %w", err)} }
+		var fb gh.PRFeedback
+		if feedback != nil {
+			fb = *feedback
+		} else {
+			got, err := c.PRFeedback(pr.Repo, pr.Number)
+			if err != nil {
+				return fail(err)
+			}
+			fb = got
+		}
+		entry, _, err := learned.Get(pr.Repo, pr.Number)
+		if err != nil {
+			return fail(err)
+		}
+		remarks := prclaude.Gather(fb, viewer, entry.Cutoff, cfg.Learn.IgnoreAuthors)
+		if len(remarks) == 0 {
+			return noteMsg{text: "nothing new to learn on " + k}
+		}
+		diffs := map[string]string{}
+		for _, r := range remarks {
+			for _, fu := range r.FollowUps {
+				if _, seen := diffs[fu.OID]; seen || len(diffs) == maxLearnCommits {
+					continue
+				}
+				d, err := c.CommitDiff(pr.Repo, fu.OID)
+				if err != nil {
+					d = "" // skipped, not fatal; still counted so it is fetched once
+				}
+				diffs[fu.OID] = d
+			}
+		}
+		s, err := prclaude.PrepareLearn(baseDir, t, ws, remarks, diffs, 0)
+		if err != nil {
+			return fail(err)
+		}
+		cmd, err := prclaude.Command(cfg.Learn.ClaudeCmd, s, tmpDir)
+		if err != nil {
+			return fail(err)
+		}
+		return learnReadyMsg{cmd: cmd, key: k, cutoff: prclaude.NewestRemark(remarks)}
+	}
+}
+
+// parsePRKey splits a prKey back into its repo and number.
+func parsePRKey(k string) (gh.RepoRef, int, error) {
+	repo, num, ok := strings.Cut(k, "#")
+	if !ok {
+		return gh.RepoRef{}, 0, fmt.Errorf("invalid pull request key %q", k)
+	}
+	r, err := gh.ParseRepoRef(repo)
+	if err != nil {
+		return gh.RepoRef{}, 0, err
+	}
+	n, err := strconv.Atoi(num)
+	if err != nil {
+		return gh.RepoRef{}, 0, fmt.Errorf("invalid pull request key %q", k)
+	}
+	return r, n, nil
 }

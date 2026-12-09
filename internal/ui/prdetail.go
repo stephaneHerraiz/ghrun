@@ -45,8 +45,15 @@ type prdetail struct {
 	reviewEnabled bool               // v is offered
 	running       bool               // a review of this PR is in progress
 	workspace     prclaude.Workspace // where the review runs
+	learned       prs.LearnState     // where learned PRs are recorded
+
+	learnEntry   prs.LearnEntry // the PR's learn record, read by readLearned
+	learnEntryOK bool           // the PR was learned from
 
 	confirm bool // v asked to confirm re-running an up-to-date review: a second v confirms
+	// learnUnanswered > 0: L asked about that many unanswered threads; a
+	// second L learns anyway.
+	learnUnanswered int
 
 	vp            viewport.Model
 	ready         bool
@@ -102,6 +109,30 @@ func (d *prdetail) readReview() {
 	if path, _, ok := d.store.Latest(pr.Repo, pr.Number); ok {
 		d.reviewPath = path
 	}
+}
+
+// readLearned refreshes the PR's learn record. An unreadable state counts as
+// not learned; the PR list reports the error.
+func (d *prdetail) readLearned() {
+	d.learnEntry, d.learnEntryOK = prs.LearnEntry{}, false
+	if d.learned.Path == "" {
+		return
+	}
+	if e, ok, err := d.learned.Get(d.pr().Repo, d.pr().Number); err == nil && ok {
+		d.learnEntry, d.learnEntryOK = e, true
+	}
+}
+
+// learnText says whether the PR was learned from and, once its feedback is
+// loaded, whether remarks came after the last learn.
+func (d *prdetail) learnText() string {
+	if !d.learnEntryOK {
+		return "not learned"
+	}
+	if d.feedbackOK && len(prclaude.Gather(d.feedback, d.viewer, d.learnEntry.Cutoff, d.cfg.Learn.IgnoreAuthors)) > 0 {
+		return runStyle.Render("new remarks since last learn")
+	}
+	return "learned"
 }
 
 // refresh reloads once the PR interval has elapsed since the last load, like
@@ -170,6 +201,12 @@ func (d *prdetail) Update(msg tea.Msg) (Screen, tea.Cmd) {
 			d.layout() // the question takes a line from the viewport
 		}
 		return d, nil
+	case learnConfirmMsg:
+		if m.key == prKey(d.pr().Repo, d.pr().Number) {
+			d.learnUnanswered = m.unanswered
+			d.layout() // the question takes a line from the viewport
+		}
+		return d, nil
 	case tea.WindowSizeMsg:
 		d.width, d.height = m.Width, m.Height
 		if !d.ready {
@@ -197,9 +234,9 @@ func (d *prdetail) selectedCheck() (gh.PRCheck, bool) {
 
 func (d *prdetail) handleKey(m tea.KeyMsg) (Screen, tea.Cmd) {
 	pr := d.pr()
-	confirm := d.confirm
-	if confirm {
-		d.confirm = false // any key answers the re-run question
+	confirm, learnConfirm := d.confirm, d.learnUnanswered > 0
+	if confirm || learnConfirm {
+		d.confirm, d.learnUnanswered = false, 0 // any key answers the pending question
 		d.layout()
 	}
 	switch m.String() {
@@ -224,6 +261,16 @@ func (d *prdetail) handleKey(m tea.KeyMsg) (Screen, tea.Cmd) {
 		if d.reviewEnabled {
 			row := d.row
 			return d, func() tea.Msg { return reviewRequestMsg{row: row, force: confirm} }
+		}
+	case "c":
+		if d.cfg.Chat.IsEnabled() {
+			row := d.row
+			return d, func() tea.Msg { return prChatRequestMsg{row: row} }
+		}
+	case "L":
+		if d.cfg.Learn.IsEnabled() {
+			row := d.row
+			return d, func() tea.Msg { return learnRequestMsg{row: row, confirmed: learnConfirm} }
 		}
 	case "o":
 		return d, openPRWebCmd(d.client, pr.Repo, pr.Number)
@@ -284,6 +331,9 @@ func (d *prdetail) topView() string {
 		review = runStyle.Render("…")
 	}
 	info = append(info, "Claude review "+review)
+	if d.cfg.Learn.IsEnabled() {
+		info = append(info, d.learnText())
+	}
 	b.WriteString(strings.Join(info, " · "))
 	b.WriteString("\n" + footerStyle.Render("Claude workspace: "+workspaceText(d.workspace)))
 	if len(d.row.Reasons) > 0 {
@@ -487,10 +537,19 @@ func (d *prdetail) hints() string {
 	if d.reviewPath != "" {
 		h = append(h, "w Claude review")
 	}
+	if d.cfg.Chat.IsEnabled() {
+		h = append(h, "c chat")
+	}
+	if d.cfg.Learn.IsEnabled() {
+		h = append(h, "L learn")
+	}
 	h = append(h, "o web", "g refresh")
 	hints := strings.Join(h, "  ·  ")
 	if d.confirm {
 		hints = runStyle.Render(reviewConfirmText) + "\n" + hints
+	}
+	if d.learnUnanswered > 0 {
+		hints = runStyle.Render(learnConfirmText(d.learnUnanswered)) + "\n" + hints
 	}
 	return hints
 }
