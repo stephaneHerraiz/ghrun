@@ -287,11 +287,14 @@ func learnPrompt(s Session) string {
 	b.WriteString(dataNotice + "\n")
 	b.WriteString(workspaceLine(s.Workspace) + "\n\n")
 	b.WriteString("Rules:\n")
-	b.WriteString("1. Read the existing skills first, and place each rule in the right skill and section.\n")
-	b.WriteString("2. Propose only rules that generalize beyond this PR, are not already covered by a skill, and are actionable. If none qualify, say so and stop.\n")
-	fmt.Fprintf(&b, "3. Keep each rule short, written in the target skill's style, and cite the PR URL (%s).\n", t.URL)
-	b.WriteString("4. List the candidate rules, then wait for my approval of each one before editing anything.\n")
-	b.WriteString("5. Follow the workspace's own conventions for where and how to edit (for example a CLAUDE.md requiring a worktree).\n")
-	b.WriteString("6. Commit, push or open a pull request only when the user asks.")
+	b.WriteString("1. Read the existing skills and the workspace's CLAUDE.md first.\n")
+	b.WriteString("2. Before proposing anything, show a coverage table: split the remarks into each distinct point they make (a review summary often lists several), " +
+		"one row per point, saying which existing rule covers it: the skill file and a short quote of the rule; " +
+		"\"partly covered\" with the file and what the rule misses; or \"none\".\n")
+	b.WriteString("3. Propose only rules for points marked none or partly covered, that generalize beyond this PR, are not already covered by a skill, and are actionable. If none qualify, say so and stop.\n")
+	fmt.Fprintf(&b, "4. Keep each rule short, written in the target skill's style, placed in the right skill and section, and cite the PR URL (%s).\n", t.URL)
+	b.WriteString("5. List the candidate rules, then wait for my approval of each one before editing anything.\n")
+	b.WriteString("6. Follow the workspace's own conventions for where and how to edit (for example a CLAUDE.md requiring a worktree).\n")
+	b.WriteString("7. Commit, push or open a pull request only when the user asks.")
 	return b.String()
 }

@@ -306,9 +306,11 @@ UI).
 - **Learn from a PR (`L`)**: gathers the human remarks, whoever wrote them —
   reviewers, you, or the author reviewing their own PR (bots and
   `learn.ignoreAuthors` dropped), pairs each with the commits pushed after it
-  and their diffs, and hands the terminal to interactive `claude`, asked to
-  propose few, general, deduplicated rules for the workspace's skills and to
-  wait for your approval of each before editing anything. ghrun does no git
+  and their diffs, and hands the terminal to interactive `claude`. Claude first
+  shows a coverage table — each point the remarks make, with the skill rule
+  that already covers it (file and quote), "partly covered", or "none" — then
+  proposes few, general, deduplicated rules for the uncovered points and
+  waits for your approval of each before editing anything. ghrun does no git
   work itself. When the session ends the PR is recorded as learned (the row
   shows `learned`); a later `L` only gathers remarks newer than that, and the
   PR detail says when new remarks arrived since.

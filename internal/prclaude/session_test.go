@@ -220,3 +220,20 @@ func TestCommandReportsTmpDirError(t *testing.T) {
 		t.Fatal("expected an error")
 	}
 }
+
+func TestLearnPromptMapsEachRemarkToItsRuleFirst(t *testing.T) {
+	s, err := PrepareLearn(t.TempDir(), sessTarget(), Workspace{Dir: "/w", Kind: WorkspaceConfigured}, sessRemarks(), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := s.Prompt
+	for _, w := range []string{"distinct point", "partly covered", "none", "quote"} {
+		if !strings.Contains(p, w) {
+			t.Errorf("learn prompt missing %q:\n%s", w, p)
+		}
+	}
+	table, propose := strings.Index(p, "partly covered"), strings.Index(p, "List the candidate rules")
+	if table < 0 || propose < 0 || table > propose {
+		t.Errorf("the coverage table must come before the candidate rules:\n%s", p)
+	}
+}
