@@ -434,3 +434,32 @@ func TestPRListShowsOthersPRs(t *testing.T) {
 		t.Errorf("Others must come before Recently merged:\n%s", v)
 	}
 }
+
+func TestPRListPagesThroughRows(t *testing.T) {
+	var many []gh.PR
+	for n := 1; n <= 45; n++ {
+		many = append(many, gh.PR{Repo: repoA, Number: n, Title: "x", Author: "alice", State: "OPEN",
+			UpdatedAt: time.Unix(int64(1000-n), 0)})
+	}
+	l := newTestPRList(t, &fakePRClient{}, prCfg("o/alpha")) // 20 rows per page
+	s := feed(t, l, tea.WindowSizeMsg{Width: 120, Height: 40}, viewerLoadedMsg{login: "me"},
+		prsLoadedMsg{repo: repoA, prs: many})
+
+	step := func(k tea.KeyMsg, cursor int, window string) {
+		t.Helper()
+		s = feed(t, s, k)
+		if l.cursor != cursor {
+			t.Errorf("after %s: cursor = %d, want %d", k, l.cursor, cursor)
+		}
+		if v := s.View(); !strings.Contains(v, window) {
+			t.Errorf("after %s: want %q in\n%s", k, window, v)
+		}
+	}
+	step(tea.KeyMsg{Type: tea.KeyPgDown}, 20, "PRs 21–40 / 45")
+	step(tea.KeyMsg{Type: tea.KeyRight}, 40, "PRs 26–45 / 45")
+	step(tea.KeyMsg{Type: tea.KeyPgDown}, 44, "PRs 26–45 / 45") // stops on the last row
+	step(tea.KeyMsg{Type: tea.KeyPgUp}, 24, "PRs 6–25 / 45")
+	step(tea.KeyMsg{Type: tea.KeyLeft}, 4, "PRs 1–20 / 45")
+	step(tea.KeyMsg{Type: tea.KeyEnd}, 44, "PRs 26–45 / 45")
+	step(tea.KeyMsg{Type: tea.KeyHome}, 0, "PRs 1–20 / 45")
+}

@@ -208,6 +208,14 @@ func (l *prlist) handleKey(m tea.KeyMsg) (Screen, tea.Cmd) {
 		l.up()
 	case "down", "j":
 		l.down(len(l.rows))
+	case "pgdown", "right":
+		l.pageDown(len(l.rows))
+	case "pgup", "left":
+		l.pageUp(len(l.rows))
+	case "home":
+		l.home()
+	case "end":
+		l.end(len(l.rows))
 	case "g":
 		l.viewerErr = false
 		return l, l.loadCmd()
@@ -419,7 +427,7 @@ func (l *prlist) View() string {
 	if l.cfg.Learn.IsEnabled() {
 		actions += "  ·  L learn"
 	}
-	b.WriteString("\n[Enter] detail" + actions + "  ·  o web  ·  g refresh")
+	b.WriteString("\n[Enter] detail" + actions + "  ·  o web  ·  g refresh  ·  ←/→ page")
 	return b.String()
 }
 

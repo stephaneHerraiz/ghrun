@@ -37,6 +37,34 @@ func (l *listScroll) down(total int) {
 	}
 }
 
+// pageDown moves the cursor and the window one page forward, stopping on the
+// last row.
+func (l *listScroll) pageDown(total int) {
+	if total == 0 {
+		return
+	}
+	page := l.page()
+	l.cursor = min(l.cursor+page, total-1)
+	l.offset = clampOffset(l.offset+page, page, total)
+}
+
+// pageUp moves the cursor and the window one page back, stopping on the first
+// row.
+func (l *listScroll) pageUp(total int) {
+	page := l.page()
+	l.cursor = max(l.cursor-page, 0)
+	l.offset = clampOffset(l.offset-page, page, total)
+}
+
+// home and end move the cursor to the first and the last row.
+func (l *listScroll) home() { l.cursor, l.offset = 0, 0 }
+
+func (l *listScroll) end(total int) {
+	if total > 0 {
+		l.cursor = total - 1
+	}
+}
+
 // clampCursor keeps the cursor within the list after a reload, then scrolls the
 // window so it stays visible.
 func (l *listScroll) clampCursor(total int) {

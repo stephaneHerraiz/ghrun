@@ -208,6 +208,8 @@ UI).
 | Key | Action |
 |---|---|
 | `↑`/`↓` · `k`/`j` · mouse wheel | Move |
+| `PgDn`/`PgUp` · `→`/`←` | Next / previous page |
+| `Home` / `End` | First / last PR |
 | `Enter` | Open the PR detail |
 | `v` | **Review with Claude** (in the background; asks again before re-running an up-to-date review) |
 | `c` | **Chat about the PR with Claude** (diff, threads and Claude review as context) |
