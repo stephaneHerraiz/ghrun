@@ -303,7 +303,8 @@ UI).
 - **Chat about a PR (`c`)**: like the run chat, writes the PR's diff, human
   feedback and Claude review to `~/.cache/ghrun/prs/chat/…` and hands the
   terminal to interactive `claude` in the repo's Claude workspace.
-- **Learn from a PR (`L`)**: gathers the human remarks (bots and
+- **Learn from a PR (`L`)**: gathers the human remarks, whoever wrote them —
+  reviewers, you, or the author reviewing their own PR (bots and
   `learn.ignoreAuthors` dropped), pairs each with the commits pushed after it
   and their diffs, and hands the terminal to interactive `claude`, asked to
   propose few, general, deduplicated rules for the workspace's skills and to

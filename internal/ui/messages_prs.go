@@ -243,7 +243,7 @@ func prChatCmd(c GHClient, cfg config.Config, store prs.ReviewStore, baseDir, tm
 // prLearnCmd gathers the remarks newer than the PR's learn cutoff, the diffs
 // of the commits that followed them, and builds the claude learn session.
 // feedback, when non-nil, is reused instead of fetched.
-func prLearnCmd(c GHClient, cfg config.Config, learned prs.LearnState, viewer, baseDir, tmpDir string,
+func prLearnCmd(c GHClient, cfg config.Config, learned prs.LearnState, baseDir, tmpDir string,
 	row prs.Row, ws prclaude.Workspace, feedback *gh.PRFeedback) tea.Cmd {
 	pr := row.PR
 	t := prclaude.Target{Repo: pr.Repo, Number: pr.Number, URL: pr.URL, HeadSHA: pr.HeadSHA}
@@ -264,7 +264,7 @@ func prLearnCmd(c GHClient, cfg config.Config, learned prs.LearnState, viewer, b
 		if err != nil {
 			return fail(err)
 		}
-		remarks := prclaude.Gather(fb, viewer, entry.Cutoff, cfg.Learn.IgnoreAuthors)
+		remarks := prclaude.Gather(fb, entry.Cutoff, cfg.Learn.IgnoreAuthors)
 		if len(remarks) == 0 {
 			return noteMsg{text: "nothing new to learn on " + k}
 		}

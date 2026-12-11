@@ -550,16 +550,13 @@ func (a *App) requestLearn(m learnRequestMsg) tea.Cmd {
 		return fail(fmt.Errorf("learn: no workspace for %s — set prs.workspaces[%q] or clone it under chat.cloneRoots",
 			pr.Repo, pr.Repo.String()))
 	}
-	if a.viewer == "" {
-		return fail(errors.New("learn: your GitHub login is not loaded yet"))
-	}
 	if !m.confirmed && pr.State == "OPEN" && m.row.Unanswered > 0 {
 		n := m.row.Unanswered
 		return func() tea.Msg { return learnConfirmMsg{key: k, unanswered: n} }
 	}
 	tmpDir := filepath.Join(a.prStateDir, "tmp")
 	return a.prepare(k, "preparing the learn from "+k+"…",
-		prLearnCmd(a.client, a.cfg, a.prLearned, a.viewer, a.prStateDir, tmpDir, m.row, ws, a.detailFeedback(pr)))
+		prLearnCmd(a.client, a.cfg, a.prLearned, a.prStateDir, tmpDir, m.row, ws, a.detailFeedback(pr)))
 }
 
 // recordLearn records a successful learn session and refreshes the learn

@@ -23,13 +23,12 @@ type Remark struct {
 	FollowUps    []gh.PRCommit // commits after CreatedAt, oldest first
 }
 
-// Gather extracts the remarks directed at the work of a pull request: on a PR
-// authored by viewer the remarks of others, otherwise the viewer's own. Bots,
+// Gather extracts the human review remarks of a pull request, whoever wrote
+// them: reviewers, the viewer, or the author reviewing their own PR. Bots,
 // ignored authors, comments not after cutoff and empty bodies are dropped;
 // ignored authors are dropped from thread replies too.
 // Remarks are sorted by CreatedAt ascending.
-func Gather(fb gh.PRFeedback, viewer string, cutoff time.Time, ignore []string) []Remark {
-	own := strings.EqualFold(fb.Author, viewer)
+func Gather(fb gh.PRFeedback, cutoff time.Time, ignore []string) []Remark {
 	ignored := func(author string) bool {
 		for _, ig := range ignore {
 			if strings.EqualFold(ig, author) {
@@ -39,14 +38,7 @@ func Gather(fb gh.PRFeedback, viewer string, cutoff time.Time, ignore []string) 
 		return false
 	}
 	ok := func(c gh.Comment) bool {
-		if c.IsBot || !c.CreatedAt.After(cutoff) || strings.TrimSpace(c.Body) == "" || ignored(c.Author) {
-			return false
-		}
-		fromViewer := strings.EqualFold(c.Author, viewer)
-		if own {
-			return !fromViewer
-		}
-		return fromViewer
+		return !c.IsBot && c.CreatedAt.After(cutoff) && strings.TrimSpace(c.Body) != "" && !ignored(c.Author)
 	}
 	var out []Remark
 	for _, r := range fb.Reviews {

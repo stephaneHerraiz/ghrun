@@ -146,7 +146,9 @@ Pressing `L` on a PR, open or recently merged. On an open PR with unanswered hum
 
 1. **Gather** human feedback: review summaries, inline threads (with replies, path, line, diff hunk) and
    conversation comments. Keep only humans: drop `user.type == "Bot"` and any login in `learn.ignoreAuthors`.
-   Keep remarks *to* the work: on the user's own PRs, remarks by others; on others' PRs, remarks by the user.
+   Keep every human remark, whoever wrote it (changed 2026-12-11: the first rule — on the user's own PRs, remarks
+   by others; on others' PRs, remarks by the user — found nothing on a PR its author had reviewed and fixed
+   themselves, which is a lesson too).
 2. **Pair** each remark with what followed: the commits pushed after it (and, for an inline remark, those that
    touch the same file), with their diffs, plus the thread replies.
 3. **Materialize** this as context files (one per remark, plus an index) in a context directory.

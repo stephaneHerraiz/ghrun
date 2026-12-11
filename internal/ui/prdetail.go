@@ -128,7 +128,7 @@ func (d *prdetail) learnText() string {
 	if !d.learnEntryOK {
 		return "not learned"
 	}
-	if d.feedbackOK && len(prclaude.Gather(d.feedback, d.viewer, d.learnEntry.Cutoff, d.cfg.Learn.IgnoreAuthors)) > 0 {
+	if d.feedbackOK && len(prclaude.Gather(d.feedback, d.learnEntry.Cutoff, d.cfg.Learn.IgnoreAuthors)) > 0 {
 		return runStyle.Render("new remarks since last learn")
 	}
 	return "learned"
