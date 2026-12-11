@@ -162,7 +162,7 @@ func TestPRListNoAllClearWhileARepoFails(t *testing.T) {
 		prsLoadedMsg{repo: repoB},
 	)
 	v := s.View()
-	if strings.Contains(v, "No pull requests need you") {
+	if strings.Contains(v, "No open or recently merged pull requests") {
 		t.Errorf("no all-clear while a repo could not be loaded:\n%s", v)
 	}
 	if !strings.Contains(v, "could not load o/alpha — g to retry") || strings.Contains(v, "o/beta") {
@@ -170,7 +170,7 @@ func TestPRListNoAllClearWhileARepoFails(t *testing.T) {
 	}
 	// alpha loads on the next try: the error goes, the all-clear shows.
 	s = feed(t, s, prsLoadedMsg{repo: repoA})
-	if v := s.View(); strings.Contains(v, "could not load") || !strings.Contains(v, "No pull requests need you") {
+	if v := s.View(); strings.Contains(v, "could not load") || !strings.Contains(v, "No open or recently merged pull requests") {
 		t.Errorf("after a successful load:\n%s", v)
 	}
 }
@@ -414,5 +414,23 @@ func TestPRListShowsAuthorWhenEveryRowIsMine(t *testing.T) {
 		prsLoadedMsg{repo: repoA, prs: []gh.PR{mine}})
 	if !strings.Contains(lineWith(s.View(), "alpha#1"), " me") {
 		t.Errorf("the author column must exist even when every row is mine:\n%s", s.View())
+	}
+}
+
+func TestPRListShowsOthersPRs(t *testing.T) {
+	mine := gh.PR{Repo: repoA, Number: 1, Title: "my change", Author: "me", State: "OPEN"}
+	other := gh.PR{Repo: repoA, Number: 2, Title: "alice change", Author: "alice", State: "OPEN"}
+	merged := gh.PR{Repo: repoA, Number: 3, Title: "alice merged", Author: "alice", State: "MERGED"}
+	l := newTestPRList(t, &fakePRClient{}, prCfg("o/alpha"))
+	s := feed(t, l, tea.WindowSizeMsg{Width: 120, Height: 30}, viewerLoadedMsg{login: "me"},
+		prsLoadedMsg{repo: repoA, prs: []gh.PR{mine, other, merged}})
+	v := s.View()
+	for _, want := range []string{"Others", "alpha#2", "Recently merged", "alpha#3"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("view must show %q:\n%s", want, v)
+		}
+	}
+	if strings.Index(v, "Others") > strings.Index(v, "Recently merged") {
+		t.Errorf("Others must come before Recently merged:\n%s", v)
 	}
 }

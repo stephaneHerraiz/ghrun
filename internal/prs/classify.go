@@ -15,6 +15,7 @@ const (
 	GroupNone Group = iota
 	GroupMine
 	GroupToReview
+	GroupOthers // open PRs that don't involve the viewer
 	GroupMerged
 )
 
@@ -83,7 +84,8 @@ func Classify(pr gh.PR, viewer string) Row {
 	case pr.State == "OPEN":
 		requested := contains(pr.RequestedReviewers, viewer)
 		if !requested && !reviewed {
-			return row
+			row.Group = GroupOthers
+			break
 		}
 		row.Group = GroupToReview
 		if requested {
@@ -92,14 +94,14 @@ func Classify(pr gh.PR, viewer string) Row {
 		if reviewed && latest.State == "CHANGES_REQUESTED" && pr.HeadSHA != latest.CommitOID {
 			row.Reasons = append(row.Reasons, "new commits since changes requested")
 		}
-	case pr.State == "MERGED" && (pr.Author == viewer || reviewed):
+	case pr.State == "MERGED":
 		row.Group = GroupMerged
 	}
 	row.NeedsMe = len(row.Reasons) > 0
 	return row
 }
 
-// ClassifyAll classifies, drops unrelated PRs (and drafts unless includeDrafts),
+// ClassifyAll classifies, drops closed PRs (and drafts unless includeDrafts),
 // and sorts: needs-me first, then group, then most recently updated.
 func ClassifyAll(prs []gh.PR, viewer string, includeDrafts bool) []Row {
 	var rows []Row

@@ -83,9 +83,11 @@ For each repo in `favorites` (and only those), open PRs in two groups:
 - **Mine** — authored by the authenticated user.
 - **To review** — where a review is requested from the user (directly; team requests are a nice-to-have), plus
   PRs the user already reviewed that received new commits since their last review.
+- **Others** — every other open PR of the repo (added 2026-12-11 at the user's request: the list shows all PRs,
+  not only those that involve the user). Never flagged as needing the user.
 
-- **Recently merged** — PRs merged within the last `prs.mergedWindowDays` (default **30**) that the user authored
-  or reviewed. They exist mainly so a PR can still be learned from once it is merged — which is when its review
+- **Recently merged** — every PR merged within the last `prs.mergedWindowDays` (default **30**); until 2026-12-11,
+  only those the user authored or reviewed. They exist mainly so a PR can still be learned from once it is merged — which is when its review
   is usually over. Not flagged as needing the user; the row shows the learn state ("not learned", "learned",
   "new remarks since last learn").
 

@@ -96,18 +96,24 @@ func TestClassifyMergedNeverNeedsMe(t *testing.T) {
 	}
 }
 
-func TestClassifyUnrelatedIsNone(t *testing.T) {
-	if r := Classify(open("alice"), "me"); r.Group != GroupNone {
-		t.Fatalf("got %+v", r)
+func TestClassifyOthersPRsAreListed(t *testing.T) {
+	if r := Classify(open("alice"), "me"); r.Group != GroupOthers || r.NeedsMe {
+		t.Fatalf("an open PR that doesn't involve me: got %+v, want Others, not needing me", r)
 	}
 	pr := gh.PR{State: "MERGED", Author: "alice"}
-	if r := Classify(pr, "me"); r.Group != GroupNone {
-		t.Fatalf("got %+v", r)
+	if r := Classify(pr, "me"); r.Group != GroupMerged || r.NeedsMe {
+		t.Fatalf("a merged PR that doesn't involve me: got %+v, want Merged", r)
 	}
 	// a pending-only review is not a review given
 	pr = open("alice")
 	pr.Reviews = []gh.PRReview{{Author: "me", State: "PENDING", SubmittedAt: t0}}
-	if r := Classify(pr, "me"); r.Group != GroupNone {
+	if r := Classify(pr, "me"); r.Group != GroupOthers {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestClassifyClosedIsNone(t *testing.T) {
+	if r := Classify(gh.PR{State: "CLOSED", Author: "me"}, "me"); r.Group != GroupNone {
 		t.Fatalf("got %+v", r)
 	}
 }
@@ -136,7 +142,7 @@ func TestClassifyAllSortsAndDropsDrafts(t *testing.T) {
 		got = append(got, r.PR.Number)
 	}
 	// NeedsMe first (2 mine, 3 to review), then Group, then UpdatedAt desc.
-	want := []int{2, 3, 1, 4}
+	want := []int{2, 3, 1, 6, 4}
 	if len(got) != len(want) {
 		t.Fatalf("got %v", got)
 	}
@@ -145,7 +151,7 @@ func TestClassifyAllSortsAndDropsDrafts(t *testing.T) {
 			t.Fatalf("got %v want %v", got, want)
 		}
 	}
-	if rows = ClassifyAll(all, "me", true); len(rows) != 5 {
+	if rows = ClassifyAll(all, "me", true); len(rows) != 6 {
 		t.Fatalf("with drafts got %d rows", len(rows))
 	}
 }

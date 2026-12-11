@@ -364,9 +364,9 @@ func (l *prlist) View() string {
 			return strings.TrimRight(notices, "\n") // never an all-clear over a repo not read
 		}
 		if l.scoped {
-			return notices + "No pull requests need you in " + l.favs[0].String() + ".\n\n[g] refresh"
+			return notices + "No open or recently merged pull requests in " + l.favs[0].String() + ".\n\n[g] refresh"
 		}
-		return notices + "No pull requests need you in your favorites.\n\n[g] refresh"
+		return notices + "No open or recently merged pull requests in your favorites.\n\n[g] refresh"
 	}
 
 	refW, learn := 0, false
@@ -454,6 +454,8 @@ func groupTitle(g prs.Group) string {
 		return "Mine"
 	case prs.GroupToReview:
 		return "To review"
+	case prs.GroupOthers:
+		return "Others"
 	case prs.GroupMerged:
 		return "Recently merged"
 	}
