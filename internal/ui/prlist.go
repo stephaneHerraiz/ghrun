@@ -302,8 +302,8 @@ func (l *prlist) readReviews() {
 }
 
 // prLayout holds the column widths of the PR table; a zero width drops the
-// column (author and learn only exist when some row uses them: learn when a
-// merged row can be learned from, or some row was).
+// column (learn only exists when some row uses it: when a merged row can be
+// learned from, or some row was).
 type prLayout struct{ ref, title, author, learn int }
 
 const (
@@ -322,11 +322,8 @@ const (
 // prLayoutFor sizes the table to width w. The ref column fits the widest
 // "repo#n" up to a third of the flexible space; the title takes the rest. A
 // width of 0 (not yet known) falls back to comfortable fixed widths.
-func prLayoutFor(w int, scrollbar bool, refW int, author, learn bool) prLayout {
-	L := prLayout{}
-	if author {
-		L.author = prAuthorW
-	}
+func prLayoutFor(w int, scrollbar bool, refW int, learn bool) prLayout {
+	L := prLayout{author: prAuthorW}
 	if learn {
 		L.learn = prLearnW
 	}
@@ -335,9 +332,7 @@ func prLayoutFor(w int, scrollbar bool, refW int, author, learn bool) prLayout {
 		return L
 	}
 	fixed := 2 + prFlagW + prCIW + prDecisionW + prThreadsW + prClaudeW + prAgeW + 8 // cursor, cells, gaps
-	if author {
-		fixed += L.author + 1
-	}
+	fixed += L.author + 1
 	if learn {
 		fixed += L.learn + 1
 	}
@@ -374,16 +369,15 @@ func (l *prlist) View() string {
 		return notices + "No pull requests need you in your favorites.\n\n[g] refresh"
 	}
 
-	refW, author, learn := 0, false, false
+	refW, learn := 0, false
 	for _, r := range l.rows {
 		refW = max(refW, ansi.StringWidth(prRef(r.PR)))
-		author = author || r.Group != prs.GroupMine
 		learn = learn || r.Group == prs.GroupMerged || l.isLearned[prKey(r.PR.Repo, r.PR.Number)]
 	}
 	total := len(l.rows)
 	offset, win := l.windowBounds(total)
 	bar := scrollbarGlyphs(total, win, offset)
-	L := prLayoutFor(l.width, bar != nil, refW, author, learn)
+	L := prLayoutFor(l.width, bar != nil, refW, learn)
 
 	var lines, barRaw []string
 	for c, row := range l.rows[offset : offset+win] {
@@ -504,13 +498,7 @@ func (l *prlist) rowLine(row prs.Row, selected bool, L prLayout) string {
 		text(prRef(pr), L.ref),
 		text(cleanLine(pr.Title), L.title),
 	}
-	if L.author > 0 {
-		author := ""
-		if row.Group != prs.GroupMine {
-			author = cleanLine(pr.Author)
-		}
-		cells = append(cells, text(author, L.author))
-	}
+	cells = append(cells, text(cleanLine(pr.Author), L.author))
 	cells = append(cells,
 		padCell(ciIcon(pr.CIState), prCIW),
 		padCell(decisionShort(pr.ReviewDecision), prDecisionW),

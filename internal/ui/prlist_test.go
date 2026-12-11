@@ -390,3 +390,29 @@ func TestPRListShowsViewerError(t *testing.T) {
 		t.Errorf("a successful retry must clear the line:\n%s", s.View())
 	}
 }
+
+func TestPRListShowsAuthorOnEveryRow(t *testing.T) {
+	mine := gh.PR{Repo: repoA, Number: 1, Title: "my change", Author: "me", State: "OPEN"}
+	theirs := gh.PR{Repo: repoA, Number: 2, Title: "their change", Author: "bob", State: "OPEN",
+		RequestedReviewers: []string{"me"}}
+	l := newTestPRList(t, &fakePRClient{}, prCfg("o/alpha"))
+	s := feed(t, l, tea.WindowSizeMsg{Width: 120, Height: 30}, viewerLoadedMsg{login: "me"},
+		prsLoadedMsg{repo: repoA, prs: []gh.PR{mine, theirs}})
+	v := s.View()
+	if !strings.Contains(lineWith(v, "alpha#1"), "me") {
+		t.Errorf("my own PR must name its author:\n%s", v)
+	}
+	if !strings.Contains(lineWith(v, "alpha#2"), "bob") {
+		t.Errorf("a PR to review must name its author:\n%s", v)
+	}
+}
+
+func TestPRListShowsAuthorWhenEveryRowIsMine(t *testing.T) {
+	mine := gh.PR{Repo: repoA, Number: 1, Title: "x", Author: "me", State: "OPEN"}
+	l := newTestPRList(t, &fakePRClient{}, prCfg("o/alpha"))
+	s := feed(t, l, tea.WindowSizeMsg{Width: 120, Height: 30}, viewerLoadedMsg{login: "me"},
+		prsLoadedMsg{repo: repoA, prs: []gh.PR{mine}})
+	if !strings.Contains(lineWith(s.View(), "alpha#1"), " me") {
+		t.Errorf("the author column must exist even when every row is mine:\n%s", s.View())
+	}
+}
