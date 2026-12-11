@@ -3,6 +3,8 @@ package ui
 import (
 	"context"
 	"os/exec"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -437,5 +439,55 @@ func TestAppCapsTickWhenTopChanges(t *testing.T) {
 	m, cmd = m.(App).Update(pushMsg{screen: stubScreen{"next"}})
 	if cmd != nil || m.(App).tickGen != got.tickGen {
 		t.Error("a chain already at the base interval must be left alone")
+	}
+}
+
+// prsLoadedRepos runs the list's load and returns the repos it fetched.
+func prsLoadedRepos(l *prlist) []string {
+	var repos []string
+	for _, m := range runBatch(l.loadCmd()) {
+		if pm, ok := m.(prsLoadedMsg); ok {
+			repos = append(repos, pm.repo.String())
+		}
+	}
+	sort.Strings(repos)
+	return repos
+}
+
+func TestAppPKeyScopesToSelectedRepo(t *testing.T) {
+	dir := t.TempDir()
+	a := NewApp(&fakePRClient{viewer: "me"}, prCfg("o/alpha", "o/beta")).
+		WithPRs(prs.ReviewStore{Dir: dir}, prs.LearnState{Path: dir + "/l.json"}, dir, context.Background())
+
+	m, _ := a.Update(enterRepoMsg{repo: repoB})
+	m, _ = m.(App).Update(key("P"))
+	got := m.(App)
+	l, ok := got.top().(*prlist)
+	if !ok {
+		t.Fatalf("top = %T, want *prlist", got.top())
+	}
+	if repos := prsLoadedRepos(l); !slices.Equal(repos, []string{"o/beta"}) {
+		t.Errorf("loaded %v, want only the selected repo o/beta", repos)
+	}
+	if !strings.Contains(l.Title(), "o/beta") {
+		t.Errorf("title = %q, want it to name o/beta", l.Title())
+	}
+	if r, ok := got.currentRepo(); !ok || r != repoB {
+		t.Errorf("current repo = %v %v, want o/beta kept selected", r, ok)
+	}
+}
+
+func TestAppPKeyFromHomeListsEveryFavorite(t *testing.T) {
+	dir := t.TempDir()
+	a := NewApp(&fakePRClient{viewer: "me"}, prCfg("o/alpha", "o/beta")).
+		WithPRs(prs.ReviewStore{Dir: dir}, prs.LearnState{Path: dir + "/l.json"}, dir, context.Background())
+
+	m, _ := a.Update(key("P"))
+	l := m.(App).top().(*prlist)
+	if repos := prsLoadedRepos(l); !slices.Equal(repos, []string{"o/alpha", "o/beta"}) {
+		t.Errorf("loaded %v, want every favorite", repos)
+	}
+	if l.Title() != "Pull requests" {
+		t.Errorf("title = %q, want the unscoped title", l.Title())
 	}
 }

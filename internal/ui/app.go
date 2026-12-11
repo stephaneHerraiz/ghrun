@@ -621,8 +621,9 @@ func (a App) handleGoto(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.stack = []Screen{a.show(s)}
 		return a, tea.Batch(cmd, a.retick())
 	case gotoPRsMsg:
-		l, cmd := newPRList(a.client, a.cfg, a.prStore, a.prLearned, a.viewer)
-		a.repo = nil // the list spans every favorite
+		// A selected repo scopes the list to its PRs and stays selected;
+		// from the home screen (no repo) the list spans every favorite.
+		l, cmd := newPRList(a.client, a.cfg, a.prStore, a.prLearned, a.viewer, a.repo)
 		a.stack = a.stack[:1]
 		a.push(l)
 		a.syncReviews(false)

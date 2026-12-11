@@ -26,7 +26,8 @@ type prlist struct {
 	cfg     config.Config
 	store   prs.ReviewStore
 	learned prs.LearnState
-	favs    []gh.RepoRef
+	favs    []gh.RepoRef // the repos listed: every favorite, or the selected repo
+	scoped  bool         // favs is the selected repo, not the favorites
 
 	viewer    string
 	viewerErr bool               // the last viewer load failed: shown until g retries
@@ -63,12 +64,17 @@ type prlist struct {
 const minAutoRefreshBudget = 300
 
 // newPRList builds the PR list and starts its loads: the viewer's login unless
-// viewer already holds it, plus one ListPRs per favorite, issued together.
-func newPRList(c GHClient, cfg config.Config, store prs.ReviewStore, learned prs.LearnState, viewer string) (*prlist, tea.Cmd) {
+// viewer already holds it, plus one ListPRs per listed repo, issued together.
+// A non-nil scope lists that repo only; nil lists every favorite.
+func newPRList(c GHClient, cfg config.Config, store prs.ReviewStore, learned prs.LearnState, viewer string, scope *gh.RepoRef) (*prlist, tea.Cmd) {
 	var favs []gh.RepoRef
-	for _, s := range cfg.Favorites {
-		if r, err := gh.ParseRepoRef(s); err == nil {
-			favs = append(favs, r)
+	if scope != nil {
+		favs = []gh.RepoRef{*scope}
+	} else {
+		for _, s := range cfg.Favorites {
+			if r, err := gh.ParseRepoRef(s); err == nil {
+				favs = append(favs, r)
+			}
 		}
 	}
 	l := &prlist{
@@ -77,6 +83,7 @@ func newPRList(c GHClient, cfg config.Config, store prs.ReviewStore, learned prs
 		store:      store,
 		learned:    learned,
 		favs:       favs,
+		scoped:     scope != nil,
 		viewer:     viewer,
 		byRepo:     map[string][]gh.PR{},
 		loaded:     map[string]bool{},
@@ -130,7 +137,12 @@ func (l *prlist) budgetLow() bool {
 	return l.rate.Remaining < minAutoRefreshBudget && l.now().Before(l.rate.ResetAt)
 }
 
-func (l *prlist) Title() string { return "Pull requests" }
+func (l *prlist) Title() string {
+	if l.scoped {
+		return "Pull requests · " + l.favs[0].String()
+	}
+	return "Pull requests"
+}
 
 func (l *prlist) Update(msg tea.Msg) (Screen, tea.Cmd) {
 	switch m := msg.(type) {
@@ -355,6 +367,9 @@ func (l *prlist) View() string {
 		}
 		if l.anyFailed() {
 			return strings.TrimRight(notices, "\n") // never an all-clear over a repo not read
+		}
+		if l.scoped {
+			return notices + "No pull requests need you in " + l.favs[0].String() + ".\n\n[g] refresh"
 		}
 		return notices + "No pull requests need you in your favorites.\n\n[g] refresh"
 	}

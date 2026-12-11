@@ -41,7 +41,8 @@ Two equally-weighted use cases, plus pull requests:
 - **Monitor** runs **live**: a multi-repo dashboard aggregates the status of your
   favorite repos, with job/step drill-down, scrollable logs and actions (rerun,
   rerun-failed, cancel, open in the browser).
-- **Follow pull requests** (`P`) across your favorite repos: yours, the ones
+- **Follow pull requests** (`P`) of the selected repo, or across your favorite
+  repos from the home screen: yours, the ones
   waiting for your review, and recently merged ones, with CI, review state and
   unanswered threads. On demand, Claude reviews a PR locally (never posted), you
   chat about it, or you turn its human review remarks into skill rules.
@@ -134,7 +135,7 @@ UI).
 | `W` | Workflows of the current repo |
 | `U` | Runs of the current repo |
 | `R` | Back to home / repo selection |
-| `P` | Pull requests of your favorite repos |
+| `P` | Pull requests of the selected repo; from the home screen, of every favorite |
 | `Esc` | Pop one level off the stack |
 | `?` | Show / hide help |
 | `q` · `Ctrl-C` | Quit |
@@ -279,7 +280,8 @@ UI).
   interactive `claude` CLI, started inside the repository's local clone when
   one is found under `chat.cloneRoots`. Quitting claude drops you back exactly
   where you were. Works on any run, not only failed ones.
-- **Pull requests (`P`)**: for each favorite repo, one GraphQL call lists the
+- **Pull requests (`P`)**: for each listed repo (the selected one, or every
+  favorite from the home screen), one GraphQL call lists the
   open PRs and those merged within `prs.mergedWindowDays`, refreshed every
   `prs.refreshIntervalSeconds` (see [the GraphQL cost](#how-ghrun-talks-to-github)). A PR **needs you** when, as its author, CI
   fails, a human thread is unanswered or changes were requested; as a reviewer,
