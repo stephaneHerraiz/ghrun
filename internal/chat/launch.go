@@ -33,7 +33,8 @@ func FindClone(roots []string, owner, name string) (string, bool) {
 // Command builds the interactive claude invocation. The context files live
 // outside the clone, so --add-dir is what lets Claude Code read them.
 func Command(claudeCmd string, s Session) *exec.Cmd {
-	cmd := exec.Command(claudeCmd, "--add-dir", s.Dir, Prompt(s))
+	// "--" ends the options: --add-dir is variadic and would swallow the prompt.
+	cmd := exec.Command(claudeCmd, "--add-dir", s.Dir, "--", Prompt(s))
 	cmd.Dir = s.Dir
 	if s.CloneDir != "" {
 		cmd.Dir = s.CloneDir

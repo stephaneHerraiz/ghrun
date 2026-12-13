@@ -40,6 +40,9 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 		Favorites:              []string{"stephaneHerraiz/ghrun"},
 		Explain:                Default().Explain,
 		Chat:                   Default().Chat,
+		PRs:                    Default().PRs,
+		Review:                 Default().Review,
+		Learn:                  Default().Learn,
 	}
 	if err := SaveTo(p, in); err != nil {
 		t.Fatalf("SaveTo: %v", err)
@@ -219,5 +222,66 @@ func TestResolveChatCacheDirHonorsXDG(t *testing.T) {
 	}
 	if p != filepath.Join("/tmp/xdgcache", "ghrun", "chat") {
 		t.Errorf("dir = %q", p)
+	}
+}
+
+const defaultReviewPrompt = "Review the pull request {url} for correctness bugs. Read it with gh pr view/diff. Report findings as a markdown list; do not post anything."
+
+func TestDefaultPRSections(t *testing.T) {
+	d := Default()
+	if d.PRs.RefreshIntervalSeconds != 60 || d.PRs.MergedWindowDays != 30 || !d.PRs.Drafts() {
+		t.Errorf("PRs defaults: %+v", d.PRs)
+	}
+	if d.Review.ClaudeCmd != "claude" || d.Review.Prompt != defaultReviewPrompt {
+		t.Errorf("Review defaults: %+v", d.Review)
+	}
+	if d.Learn.ClaudeCmd != "claude" {
+		t.Errorf("Learn defaults: %+v", d.Learn)
+	}
+	if !d.PRs.IsEnabled() || !d.Review.IsEnabled() || !d.Learn.IsEnabled() {
+		t.Error("PR sections should be enabled by default")
+	}
+}
+
+func TestLoadOldConfigGetsPRDefaults(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(p, []byte("defaultOrg: x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadFrom(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.PRs.RefreshIntervalSeconds != 60 || c.PRs.MergedWindowDays != 30 || !c.PRs.Drafts() ||
+		c.Review.ClaudeCmd != "claude" || c.Review.Prompt != defaultReviewPrompt ||
+		c.Learn.ClaudeCmd != "claude" || !c.PRs.IsEnabled() || !c.Review.IsEnabled() || !c.Learn.IsEnabled() {
+		t.Errorf("defaults not applied: %+v %+v %+v", c.PRs, c.Review, c.Learn)
+	}
+}
+
+func TestLoadPRWorkspaces(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.yaml")
+	y := "prs:\n  workspaces:\n    \"o/r\": \"~/ws\"\n  includeDrafts: false\n  mergedWindowDays: 7\n"
+	if err := os.WriteFile(p, []byte(y), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadFrom(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.PRs.Workspaces["o/r"] != "~/ws" || c.PRs.Drafts() || c.PRs.MergedWindowDays != 7 {
+		t.Errorf("got %+v", c.PRs)
+	}
+}
+
+func TestResolveReviewStorePathHonorsXDG(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", "/x")
+	got, err := ResolveReviewStorePath()
+	if err != nil || got != "/x/ghrun/reviews" {
+		t.Errorf("got %q, %v", got, err)
+	}
+	got, err = ResolvePRStateDir()
+	if err != nil || got != "/x/ghrun/prs" {
+		t.Errorf("got %q, %v", got, err)
 	}
 }

@@ -95,14 +95,17 @@ func TestCommandRunsInTheCloneAndAllowsTheContextDir(t *testing.T) {
 		t.Errorf("Dir = %q, want the clone", cmd.Dir)
 	}
 	// cmd.Args[0] is the command name.
-	if len(cmd.Args) != 4 {
+	if len(cmd.Args) != 5 {
 		t.Fatalf("args = %v", cmd.Args)
 	}
 	if cmd.Args[1] != "--add-dir" || cmd.Args[2] != s.Dir {
 		t.Errorf("args = %v, want --add-dir %s", cmd.Args, s.Dir)
 	}
-	if cmd.Args[3] != Prompt(s) {
-		t.Errorf("the prompt must be the last argument, got %q", cmd.Args[3])
+	if cmd.Args[3] != "--" {
+		t.Errorf("args = %v, want -- before the prompt", cmd.Args)
+	}
+	if cmd.Args[4] != Prompt(s) {
+		t.Errorf("the prompt must be the last argument, got %q", cmd.Args[4])
 	}
 	if cmd.Path == "" {
 		t.Error("Path must be resolved (or left as the bare name when not on PATH)")
