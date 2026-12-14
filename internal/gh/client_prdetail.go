@@ -11,7 +11,7 @@ import (
 )
 
 const feedbackQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
-author{__typename login}
+title body author{__typename login}
 reviews(first:100){nodes{author{__typename login} state body submittedAt}}
 reviewThreads(first:100){nodes{isResolved isOutdated path line originalLine
 comments(first:50){nodes{author{__typename login} body createdAt diffHunk}}}}
@@ -78,6 +78,8 @@ func (c *Client) PRFeedback(repo RepoRef, number int) (PRFeedback, error) {
 		Data struct {
 			Repository struct {
 				PullRequest *struct {
+					Title   string     `json:"title"`
+					Body    string     `json:"body"`
 					Author  *jsonActor `json:"author"`
 					Reviews struct {
 						Nodes []struct {
@@ -131,7 +133,7 @@ func (c *Client) PRFeedback(repo RepoRef, number int) (PRFeedback, error) {
 	if pr == nil {
 		return PRFeedback{}, errors.New("pull request not found")
 	}
-	var fb PRFeedback
+	fb := PRFeedback{Title: pr.Title, Body: pr.Body}
 	if pr.Author != nil {
 		fb.Author = pr.Author.Login
 	}

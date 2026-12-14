@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -240,8 +241,10 @@ func prChatCmd(c GHClient, cfg config.Config, store prs.ReviewStore, baseDir, tm
 	}
 }
 
-// prLearnCmd gathers the remarks newer than the PR's learn cutoff, the diffs
-// of the commits that followed them, and builds the claude learn session.
+// prLearnCmd gathers the PR's description and diff, the remarks newer than
+// its learn cutoff and the diffs of the commits that followed them, and builds
+// the claude learn session. A PR already learned from with no new remark has
+// nothing new; one never learned from is learned from its own changes.
 // feedback, when non-nil, is reused instead of fetched.
 func prLearnCmd(c GHClient, cfg config.Config, learned prs.LearnState, baseDir, tmpDir string,
 	row prs.Row, ws prclaude.Workspace, feedback *gh.PRFeedback) tea.Cmd {
@@ -260,14 +263,15 @@ func prLearnCmd(c GHClient, cfg config.Config, learned prs.LearnState, baseDir, 
 			}
 			fb = got
 		}
-		entry, _, err := learned.Get(pr.Repo, pr.Number)
+		entry, learnedBefore, err := learned.Get(pr.Repo, pr.Number)
 		if err != nil {
 			return fail(err)
 		}
 		remarks := prclaude.Gather(fb, entry.Cutoff, cfg.Learn.IgnoreAuthors)
-		if len(remarks) == 0 {
+		if len(remarks) == 0 && learnedBefore {
 			return noteMsg{text: "nothing new to learn on " + k}
 		}
+		prDiff, _ := c.PRDiff(pr.Repo, pr.Number) // as for chat: a missing diff leaves the description and remarks
 		diffs := map[string]string{}
 		for _, r := range remarks {
 			for _, fu := range r.FollowUps {
@@ -281,7 +285,11 @@ func prLearnCmd(c GHClient, cfg config.Config, learned prs.LearnState, baseDir, 
 				diffs[fu.OID] = d
 			}
 		}
-		s, err := prclaude.PrepareLearn(baseDir, t, ws, remarks, diffs, 0)
+		changes := prclaude.PRChanges{Title: fb.Title, Author: pr.Author, State: pr.State, Body: fb.Body, Diff: prDiff}
+		s, err := prclaude.PrepareLearn(baseDir, t, ws, changes, remarks, diffs, 0)
+		if errors.Is(err, prclaude.ErrNothingToLearn) {
+			return noteMsg{text: "nothing to learn on " + k}
+		}
 		if err != nil {
 			return fail(err)
 		}
@@ -289,7 +297,11 @@ func prLearnCmd(c GHClient, cfg config.Config, learned prs.LearnState, baseDir, 
 		if err != nil {
 			return fail(err)
 		}
-		return learnReadyMsg{cmd: cmd, key: k, cutoff: prclaude.NewestRemark(remarks)}
+		cutoff := entry.Cutoff
+		if n := prclaude.NewestRemark(remarks); n.After(cutoff) {
+			cutoff = n
+		}
+		return learnReadyMsg{cmd: cmd, key: k, cutoff: cutoff}
 	}
 }
 

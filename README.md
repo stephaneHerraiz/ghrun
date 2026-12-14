@@ -213,7 +213,7 @@ UI).
 | `Enter` | Open the PR detail |
 | `v` | **Review with Claude** (in the background; asks again before re-running an up-to-date review) |
 | `c` | **Chat about the PR with Claude** (diff, threads and Claude review as context) |
-| `L` | **Learn from the PR**: propose skill rules from its human review remarks (asks first if threads are still unanswered) |
+| `L` | **Learn from the PR**: propose skill rules from what it changes and from its human review remarks (asks first if threads are still unanswered) |
 | `o` | Open the PR in the browser |
 | `g` | Refresh |
 
@@ -303,17 +303,22 @@ UI).
 - **Chat about a PR (`c`)**: like the run chat, writes the PR's diff, human
   feedback and Claude review to `~/.cache/ghrun/prs/chat/…` and hands the
   terminal to interactive `claude` in the repo's Claude workspace.
-- **Learn from a PR (`L`)**: gathers the human remarks, whoever wrote them —
+- **Learn from a PR (`L`)**: gathers the PR itself — title, state,
+  description and diff — and the human remarks, whoever wrote them —
   reviewers, you, or the author reviewing their own PR (bots and
-  `learn.ignoreAuthors` dropped), pairs each with the commits pushed after it
-  and their diffs, and hands the terminal to interactive `claude`. Claude first
-  shows a coverage table — each point the remarks make, with the skill rule
-  that already covers it (file and quote), "partly covered", or "none" — then
-  proposes few, general, deduplicated rules for the uncovered points and
-  waits for your approval of each before editing anything. ghrun does no git
-  work itself. When the session ends the PR is recorded as learned (the row
-  shows `learned`); a later `L` only gathers remarks newer than that, and the
-  PR detail says when new remarks arrived since.
+  `learn.ignoreAuthors` dropped), pairs each remark with the commits pushed
+  after it and their diffs, and hands the terminal to interactive `claude`.
+  Claude first shows a coverage table — each point drawn from what the PR
+  changes in the code's behavior and from the remarks, with the skill rule
+  that already covers it (file and quote), "partly covered", "contradicted"
+  (a skill statement the PR makes false), or "none" — then proposes few,
+  general, deduplicated rules or corrections for those points and waits for
+  your approval of each before editing anything. Candidates from an unmerged
+  PR are flagged, as its code may still change. ghrun does no git work
+  itself. A PR without remarks is learned from its own changes. When the
+  session ends the PR is recorded as learned (the row shows `learned`); a
+  later `L` only runs when remarks newer than that arrived, and the PR detail
+  says when they did.
 - **Claude workspace**: every Claude run about a PR starts in the repo's
   workspace — `prs.workspaces["owner/name"]` if set, else its local clone under
   `chat.cloneRoots`, else (review and chat only) a temp dir. Point
@@ -441,7 +446,7 @@ learn:                            # learn skill rules from human reviews (L)
 | `review.claudeCmd` | `claude` | CLI run headless for the review. |
 | `review.prompt` | *built-in review prompt (above)* | Review prompt; `{url}`, `{repo}`, `{number}` and `{headSHA}` are substituted. Plain text only (no slash commands). ghrun prepends a fixed preamble (untrusted-data warning, and the workspace's rules to read). |
 | `review.storePath` | `~/.cache/ghrun/reviews` | Where reviews are stored (honors `XDG_CACHE_HOME` when unset). |
-| `learn.enabled` | `true` | Toggle learning from human reviews (`L`). |
+| `learn.enabled` | `true` | Toggle learning from pull requests (`L`). |
 | `learn.claudeCmd` | `claude` | Interactive CLI launched by `L`. |
 | `learn.ignoreAuthors` | `[]` | Extra logins whose remarks are ignored (bots are dropped already). |
 

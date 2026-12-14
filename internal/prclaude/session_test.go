@@ -93,7 +93,7 @@ func sessRemarks() []Remark {
 
 func TestPrepareLearnWritesIndexAndRemarks(t *testing.T) {
 	diffs := map[string]string{"c1": twoFileDiff, "c2": twoFileDiff}
-	s, err := PrepareLearn(t.TempDir(), sessTarget(), Workspace{Kind: WorkspaceNone}, sessRemarks(), diffs, 0)
+	s, err := PrepareLearn(t.TempDir(), sessTarget(), Workspace{Kind: WorkspaceNone}, sessPR(), sessRemarks(), diffs, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestPrepareLearnWritesIndexAndRemarks(t *testing.T) {
 
 func TestPrepareLearnFilterFallsBackToWholeDiff(t *testing.T) {
 	rs := []Remark{{Kind: "thread", Author: "bob", Body: "x", Path: "zzz.go", FollowUps: []gh.PRCommit{{OID: "c1", Message: "m"}}}}
-	s, err := PrepareLearn(t.TempDir(), sessTarget(), Workspace{Kind: WorkspaceNone}, rs, map[string]string{"c1": twoFileDiff}, 0)
+	s, err := PrepareLearn(t.TempDir(), sessTarget(), Workspace{Kind: WorkspaceNone}, sessPR(), rs, map[string]string{"c1": twoFileDiff}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestPrepareLearnFilterFallsBackToWholeDiff(t *testing.T) {
 func TestPrepareLearnTruncatesDiffs(t *testing.T) {
 	big := "diff --git a/a.go b/a.go\n" + strings.Repeat("+x\n", 1000)
 	rs := []Remark{{Kind: "review", Author: "bob", Body: "x", FollowUps: []gh.PRCommit{{OID: "c1", Message: "m"}}}}
-	s, err := PrepareLearn(t.TempDir(), sessTarget(), Workspace{Kind: WorkspaceNone}, rs, map[string]string{"c1": big}, 100)
+	s, err := PrepareLearn(t.TempDir(), sessTarget(), Workspace{Kind: WorkspaceNone}, sessPR(), rs, map[string]string{"c1": big}, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,14 +157,14 @@ func TestPrepareLearnTruncatesDiffs(t *testing.T) {
 }
 
 func TestPrepareLearnNothingToLearn(t *testing.T) {
-	_, err := PrepareLearn(t.TempDir(), sessTarget(), Workspace{Kind: WorkspaceNone}, nil, nil, 0)
+	_, err := PrepareLearn(t.TempDir(), sessTarget(), Workspace{Kind: WorkspaceNone}, PRChanges{}, nil, nil, 0)
 	if !errors.Is(err, ErrNothingToLearn) {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestLearnPromptContainsGuardrails(t *testing.T) {
-	s, err := PrepareLearn(t.TempDir(), sessTarget(), Workspace{Dir: "/w", Kind: WorkspaceConfigured}, sessRemarks(), nil, 0)
+	s, err := PrepareLearn(t.TempDir(), sessTarget(), Workspace{Dir: "/w", Kind: WorkspaceConfigured}, sessPR(), sessRemarks(), nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestCommandReportsTmpDirError(t *testing.T) {
 }
 
 func TestLearnPromptMapsEachRemarkToItsRuleFirst(t *testing.T) {
-	s, err := PrepareLearn(t.TempDir(), sessTarget(), Workspace{Dir: "/w", Kind: WorkspaceConfigured}, sessRemarks(), nil, 0)
+	s, err := PrepareLearn(t.TempDir(), sessTarget(), Workspace{Dir: "/w", Kind: WorkspaceConfigured}, sessPR(), sessRemarks(), nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,5 +235,67 @@ func TestLearnPromptMapsEachRemarkToItsRuleFirst(t *testing.T) {
 	table, propose := strings.Index(p, "partly covered"), strings.Index(p, "List the candidate rules")
 	if table < 0 || propose < 0 || table > propose {
 		t.Errorf("the coverage table must come before the candidate rules:\n%s", p)
+	}
+}
+
+func sessPR() PRChanges {
+	return PRChanges{Title: "fix: skip publication", Author: "alice", State: "MERGED", Body: "Skips the publication when the URL is empty.", Diff: twoFileDiff}
+}
+
+func TestPrepareLearnWithoutRemarksLearnsFromThePR(t *testing.T) {
+	s, err := PrepareLearn(t.TempDir(), sessTarget(), Workspace{Kind: WorkspaceNone}, sessPR(), nil, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr, _ := os.ReadFile(filepath.Join(s.Dir, "pr.md"))
+	for _, w := range []string{"fix: skip publication", "alice", "MERGED", "Skips the publication when the URL is empty."} {
+		if !strings.Contains(string(pr), w) {
+			t.Errorf("pr.md missing %q:\n%s", w, pr)
+		}
+	}
+	if d, _ := os.ReadFile(filepath.Join(s.Dir, "diff.patch")); string(d) != twoFileDiff {
+		t.Errorf("diff.patch = %q", d)
+	}
+	if idx, _ := os.ReadFile(filepath.Join(s.Dir, "index.md")); !strings.Contains(string(idx), "No human review remarks") {
+		t.Errorf("index.md = %q", idx)
+	}
+	for _, w := range []string{"pr.md", "diff.patch", "no human review remarks", "contradicted", "how the code behaves"} {
+		if !strings.Contains(s.Prompt, w) {
+			t.Errorf("learn prompt missing %q:\n%s", w, s.Prompt)
+		}
+	}
+	if strings.Contains(s.Prompt, "not merged") {
+		t.Errorf("a merged PR must not be flagged as unmerged:\n%s", s.Prompt)
+	}
+}
+
+func TestPrepareLearnWithOnlyADescription(t *testing.T) {
+	if _, err := PrepareLearn(t.TempDir(), sessTarget(), Workspace{Kind: WorkspaceNone}, PRChanges{Body: "why"}, nil, nil, 0); err != nil {
+		t.Fatalf("a description alone is worth learning from, got %v", err)
+	}
+}
+
+func TestLearnPromptFlagsAnUnmergedPR(t *testing.T) {
+	pr := sessPR()
+	pr.State = "OPEN"
+	s, err := PrepareLearn(t.TempDir(), sessTarget(), Workspace{Kind: WorkspaceNone}, pr, sessRemarks(), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s.Prompt, "not merged") {
+		t.Errorf("an open PR must be flagged:\n%s", s.Prompt)
+	}
+}
+
+func TestPrepareLearnTruncatesThePRDiff(t *testing.T) {
+	pr := sessPR()
+	pr.Diff = strings.Repeat("x", maxPRDiffBytes+10)
+	s, err := PrepareLearn(t.TempDir(), sessTarget(), Workspace{Kind: WorkspaceNone}, pr, nil, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _ := os.ReadFile(filepath.Join(s.Dir, "diff.patch"))
+	if !strings.Contains(string(d), "diff truncated, 10 bytes omitted") {
+		t.Errorf("diff.patch must be truncated, ends with %q", d[len(d)-60:])
 	}
 }

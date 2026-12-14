@@ -77,6 +77,7 @@ type PRCommit struct {
 
 // PRFeedback is everything reviewers said on a pull request.
 type PRFeedback struct {
+	Title, Body  string // the PR's title and description
 	Author       string // the PR's author login
 	Reviews      []ReviewSummary
 	Threads      []Thread

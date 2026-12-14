@@ -12,10 +12,13 @@ import (
 	"github.com/stephaneHerraiz/ghrun/internal/gh"
 )
 
-const defaultMaxDiffBytes = 20000
+const (
+	defaultMaxDiffBytes = 20000
+	maxPRDiffBytes      = 100000 // the whole PR diff handed to learn
+)
 
-// ErrNothingToLearn is returned when there is no remark to learn from.
-var ErrNothingToLearn = errors.New("no review remarks to learn from")
+// ErrNothingToLearn is returned when a PR has no remark, description or diff.
+var ErrNothingToLearn = errors.New("no review remark, description or diff to learn from")
 
 // Session is an interactive claude hand-over about one pull request: the
 // context files under Dir and the opening Prompt.
@@ -62,11 +65,18 @@ func PrepareChat(baseDir string, t Target, ws Workspace, diff string, feedback g
 	return s, nil
 }
 
-// PrepareLearn writes one file per remark (plus an index) under baseDir and
-// builds the prompt asking Claude to propose skill rules. commitDiffs is keyed
-// by commit OID; each diff is truncated to maxDiffBytes (20000 when 0).
-func PrepareLearn(baseDir string, t Target, ws Workspace, remarks []Remark, commitDiffs map[string]string, maxDiffBytes int) (Session, error) {
-	if len(remarks) == 0 {
+// PRChanges is what a pull request itself says: its description and diff.
+type PRChanges struct {
+	Title, Author, State, Body, Diff string // State: OPEN | MERGED
+}
+
+// PrepareLearn writes the PR's description and diff, one file per remark and
+// an index under baseDir, and builds the prompt asking Claude to bring the
+// skills in step with both. commitDiffs is keyed by commit OID; each is
+// truncated to maxDiffBytes (20000 when 0). Remarks may be empty: the PR's
+// own changes are still worth learning from.
+func PrepareLearn(baseDir string, t Target, ws Workspace, pr PRChanges, remarks []Remark, commitDiffs map[string]string, maxDiffBytes int) (Session, error) {
+	if len(remarks) == 0 && strings.TrimSpace(pr.Body) == "" && strings.TrimSpace(pr.Diff) == "" {
 		return Session{}, ErrNothingToLearn
 	}
 	if maxDiffBytes <= 0 {
@@ -77,14 +87,29 @@ func PrepareLearn(baseDir string, t Target, ws Workspace, remarks []Remark, comm
 		return Session{}, err
 	}
 	s := Session{Dir: dir, Workspace: ws, Target: t}
-	var idx strings.Builder
-	for i, r := range remarks {
-		name := fmt.Sprintf("remark-%02d.md", i+1)
+	write := func(name, content string) error {
 		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(renderRemark(r, commitDiffs, maxDiffBytes)), 0o644); err != nil {
-			return Session{}, fmt.Errorf("writing %s: %w", p, err)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			return fmt.Errorf("writing %s: %w", p, err)
 		}
 		s.Files = append(s.Files, p)
+		return nil
+	}
+	if err := write("pr.md", renderPR(pr)); err != nil {
+		return Session{}, err
+	}
+	if err := write("diff.patch", truncateDiff(pr.Diff, maxPRDiffBytes)); err != nil {
+		return Session{}, err
+	}
+	var idx strings.Builder
+	if len(remarks) == 0 {
+		idx.WriteString("No human review remarks.\n")
+	}
+	for i, r := range remarks {
+		name := fmt.Sprintf("remark-%02d.md", i+1)
+		if err := write(name, renderRemark(r, commitDiffs, maxDiffBytes)); err != nil {
+			return Session{}, err
+		}
 		loc := r.Path
 		if r.Path != "" && r.Line > 0 {
 			loc = r.Path + ":" + strconv.Itoa(r.Line)
@@ -94,13 +119,19 @@ func PrepareLearn(baseDir string, t Target, ws Workspace, remarks []Remark, comm
 		}
 		fmt.Fprintf(&idx, "%d. %s | %s | %s | %s | %s\n", i+1, name, r.Kind, r.Author, loc, r.CreatedAt.Format("2006-01-02"))
 	}
-	ip := filepath.Join(dir, "index.md")
-	if err := os.WriteFile(ip, []byte(idx.String()), 0o644); err != nil {
-		return Session{}, fmt.Errorf("writing %s: %w", ip, err)
+	if err := write("index.md", idx.String()); err != nil {
+		return Session{}, err
 	}
-	s.Files = append([]string{ip}, s.Files...)
-	s.Prompt = learnPrompt(s)
+	s.Prompt = learnPrompt(s, pr.State, len(remarks))
 	return s, nil
+}
+
+func renderPR(pr PRChanges) string {
+	body := strings.TrimSpace(pr.Body)
+	if body == "" {
+		body = "(no description)"
+	}
+	return fmt.Sprintf("# %s\n\nAuthor: %s\nState: %s\n\n## Description\n\n%s\n", pr.Title, pr.Author, pr.State, body)
 }
 
 // Command builds the interactive claude invocation. It runs in the workspace,
@@ -279,19 +310,30 @@ func workspaceLine(ws Workspace) string {
 	return "You are in no project workspace: no project skills loaded."
 }
 
-func learnPrompt(s Session) string {
+func learnPrompt(s Session, state string, remarks int) string {
 	t := s.Target
 	var b strings.Builder
-	fmt.Fprintf(&b, "Pull request %s#%d (%s) received human review remarks. Help me turn the useful ones into rules of the project's skills.\n", t.Repo, t.Number, t.URL)
-	fmt.Fprintf(&b, "Context is in %s: index.md lists the remarks, remark-NN.md holds each one with the code it targets, the replies and the commits that followed.\n", s.Dir)
+	fmt.Fprintf(&b, "Help me keep the project's skills in step with pull request %s#%d (%s).\n", t.Repo, t.Number, t.URL)
+	fmt.Fprintf(&b, "Context is in %s: pr.md (title, state, description) and diff.patch (the PR's diff) say what the PR changes; ", s.Dir)
+	if remarks > 0 {
+		b.WriteString("index.md lists the human review remarks and remark-NN.md holds each one with the code it targets, the replies and the commits that followed.\n")
+	} else {
+		b.WriteString("the PR received no human review remarks (index.md).\n")
+	}
 	b.WriteString(dataNotice + "\n")
-	b.WriteString(workspaceLine(s.Workspace) + "\n\n")
-	b.WriteString("Rules:\n")
+	b.WriteString(workspaceLine(s.Workspace) + "\n")
+	if state != "MERGED" {
+		b.WriteString("The PR is not merged: its code may still change. Mark every candidate drawn from its changes as such.\n")
+	}
+	b.WriteString("\nRules:\n")
 	b.WriteString("1. Read the existing skills and the workspace's CLAUDE.md first.\n")
-	b.WriteString("2. Before proposing anything, show a coverage table: split the remarks into each distinct point they make (a review summary often lists several), " +
-		"one row per point, saying which existing rule covers it: the skill file and a short quote of the rule; " +
-		"\"partly covered\" with the file and what the rule misses; or \"none\".\n")
-	b.WriteString("3. Propose only rules for points marked none or partly covered, that generalize beyond this PR, are not already covered by a skill, and are actionable. If none qualify, say so and stop.\n")
+	b.WriteString("2. Before proposing anything, show a coverage table, one row per distinct point, from two sources: " +
+		"what the PR's changes teach about how the code works that someone changing it would need to know (a behavior, a configuration, a convention, a trap it fixes), " +
+		"and each point the review remarks make (a review summary often lists several). " +
+		"For each point, say which existing rule covers it: the skill file and a short quote of the rule; " +
+		"\"partly covered\" with the file and what the rule misses; \"contradicted\" with the file and a quote of the statement the PR makes false; or \"none\".\n")
+	b.WriteString("3. Propose rules only for points marked none, partly covered or contradicted, that generalize beyond this PR, are not already covered by a skill, and are actionable. " +
+		"A contradicted statement gets a correction. Describe how the code behaves, not the PR's history. If none qualify, say so and stop.\n")
 	fmt.Fprintf(&b, "4. Keep each rule short, written in the target skill's style, placed in the right skill and section, and cite the PR URL (%s).\n", t.URL)
 	b.WriteString("5. List the candidate rules, then wait for my approval of each one before editing anything.\n")
 	b.WriteString("6. Follow the workspace's own conventions for where and how to edit (for example a CLAUDE.md requiring a worktree).\n")

@@ -371,10 +371,37 @@ func TestPRLearnPreparationEndsOnNothingNew(t *testing.T) {
 	row := prs.Row{PR: reviewPR("A"), Group: prs.GroupMine}
 	a, prep := step(a, learnRequestMsg{row: row})
 	a, _ = step(a, prep())
-	if !strings.Contains(a.View(), "nothing new to learn") {
+	if !strings.Contains(a.View(), "nothing to learn on o/alpha#12") {
 		t.Errorf("the outcome must reach the footer:\n%s", a.View())
 	}
 	if _, cmd := step(a, learnRequestMsg{row: row}); cmd == nil {
 		t.Error("L must work again once the preparation ended")
+	}
+}
+
+func TestLearnWithoutRemarksLearnsFromThePR(t *testing.T) {
+	c := &fakeHandoverClient{
+		fakePRDetailClient: fakePRDetailClient{feedback: gh.PRFeedback{Author: "me", Title: "fix: skip", Body: "Skips the publication."}},
+		diff:               "diff --git a/a.go b/a.go\n",
+	}
+	a, _ := newHandoverApp(t, c, reviewPR("A"), t.TempDir())
+	row := prs.Row{PR: reviewPR("A"), Group: prs.GroupMine}
+	_, prep := step(a, learnRequestMsg{row: row})
+	msg := prep()
+	p, ok := msg.(prPreparedMsg)
+	if !ok {
+		t.Fatalf("want a prepared session, got %#v", msg)
+	}
+	ready, ok := p.msg.(learnReadyMsg)
+	if !ok {
+		t.Fatalf("a PR never learned from must open a session on its own changes, got %#v", p.msg)
+	}
+	dir := ready.cmd.Args[2] // claude --add-dir <dir> -- <prompt>
+	b, err := os.ReadFile(filepath.Join(dir, "pr.md"))
+	if err != nil || !strings.Contains(string(b), "Skips the publication.") {
+		t.Errorf("pr.md = %q, %v", b, err)
+	}
+	if !ready.cutoff.IsZero() {
+		t.Errorf("no remark: the cutoff stays zero, got %v", ready.cutoff)
 	}
 }

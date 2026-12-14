@@ -151,10 +151,18 @@ Pressing `L` on a PR, open or recently merged. On an open PR with unanswered hum
    themselves, which is a lesson too).
 2. **Pair** each remark with what followed: the commits pushed after it (and, for an inline remark, those that
    touch the same file), with their diffs, plus the thread replies.
-3. **Materialize** this as context files (one per remark, plus an index) in a context directory.
+   Also take **the PR itself**: its title, state, description and diff (changed 2026-12-14: a PR with no human
+   remark, such as one that changes how a shared library behaves and explains it in its description, found
+   nothing to learn, while what it changes in the code's behavior is a lesson too — and can make a skill
+   statement false).
+3. **Materialize** this as context files (the PR's description and diff, one file per remark, plus an index) in
+   a context directory.
 4. **Hand over** the terminal to interactive `claude`, started in the PR repo's **Claude workspace** (below),
    with `--add-dir` on the context directory and a prompt that asks Claude to:
    - read the existing skills first, and place each candidate rule in the right skill and section;
+   - show a coverage table first, one row per point drawn from the PR's changes or from the remarks: the rule
+     that covers it, "partly covered", "contradicted" (a skill statement the PR makes false), or "none";
+   - flag candidates drawn from an unmerged PR, whose code may still change;
    - propose only rules that generalize beyond this PR, are not already covered, and are actionable; say
      plainly when none qualify;
    - write each rule short, in the style of the target skill, citing the source PR;
@@ -164,7 +172,9 @@ Pressing `L` on a PR, open or recently merged. On an open PR with unanswered hum
    - commit, push or open a PR only when the user asks for it in the session.
 5. After the session ends, ghrun records the PR as learned (PR + date of the newest remark gathered) in a small
    state file, and shows it on the row. **Re-learning is incremental**: it gathers only remarks newer than that
-   cutoff, and the row shows "new remarks since last learn" when there are some. *(Builder's call.)*
+   cutoff, and the row shows "new remarks since last learn" when there are some. *(Builder's call.)* A PR never
+   learned from opens a session even without remarks; a PR already learned from with no new remark has nothing
+   new to learn.
 
 ### Claude workspace (portability)
 

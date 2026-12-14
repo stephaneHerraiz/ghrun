@@ -42,6 +42,7 @@ func TestPRChecksPendingExitIsNotError(t *testing.T) {
 }
 
 const feedbackFixture = `{"data":{"repository":{"pullRequest":{
+"title":"fix: skip","body":"Skips the publication.",
 "author":{"__typename":"User","login":"bob"},
 "reviews":{"nodes":[{"author":{"__typename":"User","login":"alice"},"state":"CHANGES_REQUESTED","body":"please fix","submittedAt":"2026-12-07T12:00:00Z"}]},
 "reviewThreads":{"nodes":[
@@ -74,6 +75,9 @@ func TestPRFeedbackParsesThreadsAndBots(t *testing.T) {
 	}
 	if fb.Author != "bob" {
 		t.Errorf("Author = %q", fb.Author)
+	}
+	if fb.Title != "fix: skip" || fb.Body != "Skips the publication." {
+		t.Errorf("Title, Body = %q, %q", fb.Title, fb.Body)
 	}
 	if len(fb.Reviews) != 1 || fb.Reviews[0].State != "CHANGES_REQUESTED" || fb.Reviews[0].Author != "alice" || fb.Reviews[0].Body != "please fix" {
 		t.Errorf("reviews = %+v", fb.Reviews)
