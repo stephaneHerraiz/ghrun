@@ -18,7 +18,7 @@ func TestDescribeArgsHidesGraphQLQuery(t *testing.T) {
 
 func TestGraphQLErrorNamesTheOperation(t *testing.T) {
 	f := (&fakeRunner{}).push("", errors.New("gh api graphql: exit status 1: Could not resolve to a Repository"))
-	_, _, err := NewClient(f).ListPRs(RepoRef{"o", "r"}, prsSince)
+	_, _, err := NewClient(f).ListPRs(RepoRef{"o", "r"}, prsSince, false)
 	if err == nil {
 		t.Fatal("want an error")
 	}

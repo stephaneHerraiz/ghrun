@@ -18,8 +18,9 @@ type fakePRClient struct {
 	viewer string
 	prs    map[string][]gh.PR // keyed "owner/name"
 	errs   map[string]error
-	opened []string // "owner/name#number" passed to OpenPRWeb
-	lists  int      // ListPRs calls
+	opened []string        // "owner/name#number" passed to OpenPRWeb
+	lists  int             // ListPRs calls
+	files  map[string]bool // withFiles of the last ListPRs, keyed "owner/name"
 	rate   gh.RateLimit
 }
 
@@ -37,8 +38,12 @@ func (f *fakePRClient) GetPR(repo gh.RepoRef, number int) (gh.PR, error) {
 	return gh.PR{}, errorString("not found")
 }
 
-func (f *fakePRClient) ListPRs(repo gh.RepoRef, _ time.Time) ([]gh.PR, gh.RateLimit, error) {
+func (f *fakePRClient) ListPRs(repo gh.RepoRef, _ time.Time, withFiles bool) ([]gh.PR, gh.RateLimit, error) {
 	f.lists++
+	if f.files == nil {
+		f.files = map[string]bool{}
+	}
+	f.files[repo.String()] = withFiles
 	if err := f.errs[repo.String()]; err != nil {
 		return nil, gh.RateLimit{}, err
 	}
@@ -280,6 +285,47 @@ func runBatch(cmd tea.Cmd) []tea.Msg {
 		return out
 	}
 	return []tea.Msg{msg}
+}
+
+func TestPRListReadsFilesOnlyForReposWithALibDir(t *testing.T) {
+	fc := &fakePRClient{viewer: "me"}
+	cfg := prCfg("o/alpha", "o/beta")
+	cfg.PRs.LibDirs = map[string]string{"o/alpha": "libs/"}
+	dir := t.TempDir()
+	_, cmd := newPRList(fc, cfg, prs.ReviewStore{Dir: dir}, prs.LearnState{Path: dir + "/l.json"}, "", nil)
+	runBatch(cmd)
+	if !fc.files["o/alpha"] || fc.files["o/beta"] {
+		t.Errorf("withFiles per repo: %v", fc.files)
+	}
+}
+
+func TestPRListMarksPRsTouchingTheLibDir(t *testing.T) {
+	touches := gh.PR{Repo: repoA, Number: 1, Title: "x", Author: "me", State: "OPEN",
+		Files: []string{"apps/a.ts", "libs/core/b.ts"}}
+	other := gh.PR{Repo: repoA, Number: 2, Title: "y", Author: "me", State: "OPEN",
+		Files: []string{"apps/a.ts"}}
+	cfg := prCfg("o/alpha")
+	cfg.PRs.LibDirs = map[string]string{"o/alpha": "libs"}
+	l := newTestPRList(t, &fakePRClient{}, cfg)
+	s := feed(t, l, tea.WindowSizeMsg{Width: 120, Height: 30}, viewerLoadedMsg{login: "me"},
+		prsLoadedMsg{repo: repoA, prs: []gh.PR{touches, other}})
+	v := s.View()
+	if !strings.Contains(lineWith(v, "alpha#1"), " lib ") {
+		t.Errorf("a PR touching libs/ must be marked:\n%s", v)
+	}
+	if strings.Contains(lineWith(v, "alpha#2"), "lib") {
+		t.Errorf("a PR outside libs/ must not be marked:\n%s", v)
+	}
+}
+
+func TestPRListNoLibColumnWithoutLibDirs(t *testing.T) {
+	pr := gh.PR{Repo: repoA, Number: 1, Title: "x", Author: "me", State: "OPEN", Files: []string{"libs/b.ts"}}
+	l := newTestPRList(t, &fakePRClient{}, prCfg("o/alpha"))
+	s := feed(t, l, tea.WindowSizeMsg{Width: 120, Height: 30}, viewerLoadedMsg{login: "me"},
+		prsLoadedMsg{repo: repoA, prs: []gh.PR{pr}})
+	if strings.Contains(lineWith(s.View(), "alpha#1"), "lib") {
+		t.Errorf("no lib marker without prs.libDirs:\n%s", s.View())
+	}
 }
 
 func TestPRListNoFavoritesHint(t *testing.T) {

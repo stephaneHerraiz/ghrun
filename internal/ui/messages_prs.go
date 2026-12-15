@@ -48,9 +48,9 @@ func loadViewerCmd(c GHClient) tea.Cmd {
 	}
 }
 
-func loadPRsCmd(c GHClient, repo gh.RepoRef, mergedSince time.Time) tea.Cmd {
+func loadPRsCmd(c GHClient, repo gh.RepoRef, mergedSince time.Time, withFiles bool) tea.Cmd {
 	return func() tea.Msg {
-		list, rate, err := c.ListPRs(repo, mergedSince)
+		list, rate, err := c.ListPRs(repo, mergedSince, withFiles)
 		return prsLoadedMsg{repo: repo, prs: list, rate: rate, err: err}
 	}
 }

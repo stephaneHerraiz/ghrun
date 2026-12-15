@@ -37,6 +37,7 @@ type PR struct {
 	RequestedReviewers  []string
 	Reviews             []PRReview
 	Threads             []PRThreadSummary
+	Files               []string // changed paths; only read by ListPRs withFiles
 }
 
 // PRCheck is one CI check of a pull request.

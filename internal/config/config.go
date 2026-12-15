@@ -63,6 +63,7 @@ type PRsConfig struct {
 	IncludeDrafts          *bool             `yaml:"includeDrafts,omitempty"` // nil means true
 	MergedWindowDays       int               `yaml:"mergedWindowDays"`
 	Workspaces             map[string]string `yaml:"workspaces,omitempty"` // "owner/name" -> local workspace path
+	LibDirs                map[string]string `yaml:"libDirs,omitempty"`    // "owner/name" -> library directory, e.g. "libs/"
 }
 
 // IsEnabled reports whether the PR area is on (unset means enabled).

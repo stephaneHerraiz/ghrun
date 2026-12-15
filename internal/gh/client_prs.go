@@ -23,18 +23,24 @@ reviewRequests(first:20){nodes{requestedReviewer{__typename ... on User{login}}}
 reviews(last:30){nodes{author{login} state submittedAt commit{oid}}}
 reviewThreads(first:100){nodes{isResolved comments(last:1){nodes{author{__typename login}}}}}`
 
+// filesField lists the paths a PR changes, only when $files is true: it costs
+// one point more per list (measured on a repo with 50 open PRs). A PR changing
+// more than 100 files is only seen through its first 100.
+const filesField = `
+files(first:100) @include(if:$files){nodes{path}}`
+
 // openFields lists an open PR's review threads without their comments.
 const openFields = `number title url isDraft state author{login} headRefOid mergedAt updatedAt reviewDecision
 commits(last:1){nodes{commit{statusCheckRollup{state}}}}
 reviewRequests(first:20){nodes{requestedReviewer{__typename ... on User{login}}}}
 reviews(last:30){nodes{author{login} state submittedAt commit{oid}}}
-reviewThreads(first:100){nodes{id isResolved}}`
+reviewThreads(first:100){nodes{id isResolved}}` + filesField
 
 // mergedFields is what classifies a merged PR: its author and reviews.
 const mergedFields = `number title url isDraft state author{login} headRefOid mergedAt updatedAt reviewDecision
-reviews(last:30){nodes{author{login} state submittedAt commit{oid}}}`
+reviews(last:30){nodes{author{login} state submittedAt commit{oid}}}` + filesField
 
-const prsQuery = `query($owner:String!,$name:String!){rateLimit{remaining resetAt} viewer{login} repository(owner:$owner,name:$name){
+const prsQuery = `query($owner:String!,$name:String!,$files:Boolean!){rateLimit{remaining resetAt} viewer{login} repository(owner:$owner,name:$name){
 open: pullRequests(states:OPEN, first:50, orderBy:{field:UPDATED_AT, direction:DESC}){nodes{` + openFields + `}}
 merged: pullRequests(states:MERGED, first:30, orderBy:{field:UPDATED_AT, direction:DESC}){nodes{` + mergedFields + `}}
 }}`
@@ -95,6 +101,11 @@ type jsonPR struct {
 	ReviewThreads struct {
 		Nodes []jsonThread `json:"nodes"`
 	} `json:"reviewThreads"`
+	Files *struct {
+		Nodes []struct {
+			Path string `json:"path"`
+		} `json:"nodes"`
+	} `json:"files"`
 }
 
 // jsonThread is a review thread: id and isResolved in the list, the last
@@ -159,6 +170,11 @@ func (j jsonPR) toPR(repo RepoRef) PR {
 		t.LastAuthor, t.LastAuthorIsBot = n.lastAuthor()
 		p.Threads = append(p.Threads, t)
 	}
+	if j.Files != nil {
+		for _, f := range j.Files.Nodes {
+			p.Files = append(p.Files, f.Path)
+		}
+	}
 	return p
 }
 
@@ -201,11 +217,13 @@ func (c *Client) GetPR(repo RepoRef, number int) (PR, error) {
 // of repo, and the GraphQL budget left after reading them. Review threads are
 // only filled for the viewer's own open PRs, the only ones whose unanswered
 // threads need the viewer: one list query, plus one query for the last authors
-// of their unresolved threads when there are any.
-func (c *Client) ListPRs(repo RepoRef, mergedSince time.Time) ([]PR, RateLimit, error) {
+// of their unresolved threads when there are any. withFiles also reads the
+// paths each PR changes (PR.Files).
+func (c *Client) ListPRs(repo RepoRef, mergedSince time.Time, withFiles bool) ([]PR, RateLimit, error) {
 	out, err := c.graphql("ListPRs", prsQuery,
 		"-F", "owner="+repo.Owner,
-		"-F", "name="+repo.Name)
+		"-F", "name="+repo.Name,
+		"-F", "files="+strconv.FormatBool(withFiles))
 	if err != nil {
 		return nil, RateLimit{}, err
 	}

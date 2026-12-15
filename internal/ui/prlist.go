@@ -110,7 +110,8 @@ func (l *prlist) loadCmd() tea.Cmd {
 	days := l.cfg.PRs.MergedWindowDays
 	since := l.now().Add(-time.Duration(days) * 24 * time.Hour)
 	for _, r := range l.favs {
-		cmds = append(cmds, loadPRsCmd(l.client, r, since))
+		withFiles := l.cfg.PRs.LibDirs[r.String()] != ""
+		cmds = append(cmds, loadPRsCmd(l.client, r, since, withFiles))
 	}
 	return tea.Batch(cmds...)
 }
@@ -311,8 +312,9 @@ func (l *prlist) readReviews() {
 
 // prLayout holds the column widths of the PR table; a zero width drops the
 // column (learn only exists when some row uses it: when a merged row can be
-// learned from, or some row was).
-type prLayout struct{ ref, title, author, learn int }
+// learned from, or some row was; lib when a listed repo has a library
+// directory in prs.libDirs).
+type prLayout struct{ ref, title, author, lib, learn int }
 
 const (
 	prFlagW     = 1
@@ -323,6 +325,7 @@ const (
 	prLearnW    = 11 // "not learned"
 	prAgeW      = 4  // "12d"
 	prAuthorW   = 14
+	prLibW      = 3 // "lib"
 	prRefMin    = 12
 	prTitleMin  = 16
 )
@@ -330,8 +333,11 @@ const (
 // prLayoutFor sizes the table to width w. The ref column fits the widest
 // "repo#n" up to a third of the flexible space; the title takes the rest. A
 // width of 0 (not yet known) falls back to comfortable fixed widths.
-func prLayoutFor(w int, scrollbar bool, refW int, learn bool) prLayout {
+func prLayoutFor(w int, scrollbar bool, refW int, lib, learn bool) prLayout {
 	L := prLayout{author: prAuthorW}
+	if lib {
+		L.lib = prLibW
+	}
 	if learn {
 		L.learn = prLearnW
 	}
@@ -341,6 +347,9 @@ func prLayoutFor(w int, scrollbar bool, refW int, learn bool) prLayout {
 	}
 	fixed := 2 + prFlagW + prCIW + prDecisionW + prThreadsW + prClaudeW + prAgeW + 8 // cursor, cells, gaps
 	fixed += L.author + 1
+	if lib {
+		fixed += L.lib + 1
+	}
 	if learn {
 		fixed += L.learn + 1
 	}
@@ -385,7 +394,7 @@ func (l *prlist) View() string {
 	total := len(l.rows)
 	offset, win := l.windowBounds(total)
 	bar := scrollbarGlyphs(total, win, offset)
-	L := prLayoutFor(l.width, bar != nil, refW, learn)
+	L := prLayoutFor(l.width, bar != nil, refW, l.hasLibDir(), learn)
 
 	var lines, barRaw []string
 	for c, row := range l.rows[offset : offset+win] {
@@ -429,6 +438,16 @@ func (l *prlist) View() string {
 	}
 	b.WriteString("\n[Enter] detail" + actions + "  ·  o web  ·  g refresh  ·  ←/→ page")
 	return b.String()
+}
+
+// hasLibDir reports whether a listed repo has a library directory configured.
+func (l *prlist) hasLibDir() bool {
+	for _, r := range l.favs {
+		if l.cfg.PRs.LibDirs[r.String()] != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *prlist) anyFailed() bool {
@@ -509,6 +528,13 @@ func (l *prlist) rowLine(row prs.Row, selected bool, L prLayout) string {
 		text(cleanLine(pr.Title), L.title),
 	}
 	cells = append(cells, text(cleanLine(pr.Author), L.author))
+	if L.lib > 0 {
+		lib := ""
+		if prs.TouchesDir(pr.Files, l.cfg.PRs.LibDirs[pr.Repo.String()]) {
+			lib = "lib"
+		}
+		cells = append(cells, text(lib, L.lib))
+	}
 	cells = append(cells,
 		padCell(ciIcon(pr.CIState), prCIW),
 		padCell(decisionShort(pr.ReviewDecision), prDecisionW),

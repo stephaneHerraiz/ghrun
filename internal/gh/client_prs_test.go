@@ -30,7 +30,7 @@ var prsSince = time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC)
 
 func TestListPRsParsesOpenAndMerged(t *testing.T) {
 	fake := (&fakeRunner{}).push(prsFixture, nil)
-	prs, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince)
+	prs, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestListPRsParsesOpenAndMerged(t *testing.T) {
 
 func TestListPRsSingleGraphQLCall(t *testing.T) {
 	fake := (&fakeRunner{}).push(prsFixture, nil)
-	if _, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince); err != nil {
+	if _, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.calls) != 1 {
@@ -76,6 +76,36 @@ func TestListPRsSingleGraphQLCall(t *testing.T) {
 	}
 	if !slices.Contains(c, "owner=o") || !slices.Contains(c, "name=r") {
 		t.Errorf("missing variables: %v", c)
+	}
+}
+
+func TestListPRsReadsFilesOnlyWhenAsked(t *testing.T) {
+	for _, want := range []bool{false, true} {
+		fake := (&fakeRunner{}).push(prsFixture, nil)
+		if _, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince, want); err != nil {
+			t.Fatal(err)
+		}
+		arg := "files=false"
+		if want {
+			arg = "files=true"
+		}
+		if !slices.Contains(fake.calls[0], arg) {
+			t.Errorf("missing %s: %v", arg, fake.calls[0])
+		}
+	}
+}
+
+func TestListPRsParsesFiles(t *testing.T) {
+	fixture := `{"data":{"viewer":{"login":"me"},"repository":{"open":{"nodes":[{"number":4,"state":"OPEN",
+"author":{"login":"bob"},"files":{"nodes":[{"path":"libs/a.ts"},{"path":"apps/b.ts"}]}}]},
+"merged":{"nodes":[{"number":5,"state":"MERGED","mergedAt":"2026-12-05T10:00:00Z","files":{"nodes":[{"path":"libs/c.ts"}]}}]}}}}`
+	fake := (&fakeRunner{}).push(fixture, nil)
+	prs, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prs) != 2 || !slices.Equal(prs[0].Files, []string{"libs/a.ts", "apps/b.ts"}) || !slices.Equal(prs[1].Files, []string{"libs/c.ts"}) {
+		t.Errorf("files: %+v", prs)
 	}
 }
 
@@ -93,7 +123,7 @@ func TestListPRsReadsThreadAuthorsOfOwnOpenPRs(t *testing.T) {
 {"id":"T1","comments":{"nodes":[{"author":{"__typename":"User","login":"alice"}}]}},
 {"id":"T3","comments":{"nodes":[{"author":{"__typename":"Bot","login":"copilot"}}]}}]}}`
 	fake := (&fakeRunner{}).push(list, nil).push(authors, nil)
-	prs, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince)
+	prs, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +156,7 @@ func TestListPRsReadsThreadAuthorsOfOwnOpenPRs(t *testing.T) {
 
 func TestListPRsSkipsThreadAuthorsWhenAllResolved(t *testing.T) {
 	fake := (&fakeRunner{}).push(ownPRFixture(`{"id":"T2","isResolved":true}`), nil)
-	prs, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince)
+	prs, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +168,7 @@ func TestListPRsSkipsThreadAuthorsWhenAllResolved(t *testing.T) {
 func TestListPRsThreadAuthorsErrorFails(t *testing.T) {
 	fake := (&fakeRunner{}).push(ownPRFixture(`{"id":"T1","isResolved":false}`), nil).
 		push("", errors.New("gh api graphql: exit status 1: boom"))
-	if _, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince); err == nil {
+	if _, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince, false); err == nil {
 		t.Fatal("want an error")
 	}
 }
@@ -148,7 +178,7 @@ func TestListPRsReturnsTheRateLimit(t *testing.T) {
 		`{"data":{"rateLimit":{"remaining":4321,"resetAt":"2026-12-09T17:00:00Z"},`, 1)
 	authors := `{"data":{"rateLimit":{"remaining":4320,"resetAt":"2026-12-09T17:00:00Z"},"nodes":[]}}`
 	fake := (&fakeRunner{}).push(list, nil).push(authors, nil)
-	_, rate, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince)
+	_, rate, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +195,7 @@ func TestListPRsReturnsTheRateLimit(t *testing.T) {
 
 func TestListPRsNoChecks(t *testing.T) {
 	fake := (&fakeRunner{}).push(ownPRFixture(""), nil)
-	prs, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince)
+	prs, _, err := NewClient(fake).ListPRs(RepoRef{"o", "r"}, prsSince, false)
 	if err != nil {
 		t.Fatal(err)
 	}

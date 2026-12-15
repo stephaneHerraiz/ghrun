@@ -319,6 +319,8 @@ UI).
   session ends the PR is recorded as learned (the row shows `learned`); a
   later `L` only runs when remarks newer than that arrived, and the PR detail
   says when they did.
+- **Library PRs**: with `prs.libDirs` set for a repo, its PRs that change a
+  file under that directory show `lib` in the list.
 - **Claude workspace**: every Claude run about a PR starts in the repo's
   workspace — `prs.workspaces["owner/name"]` if set, else its local clone under
   `chat.cloneRoots`, else (review and chat only) a temp dir. Point
@@ -406,6 +408,8 @@ prs:                              # pull requests of the favorite repos
   workspaces:                     # "owner/name": where Claude runs for this repo
     owner/service-api: ~/dev/platform-workspace   # a workspace hosting the skills
     owner/web-app: ~/dev/platform-workspace       # of several sub-repos
+  libDirs:                        # "owner/name": library directory; its PRs get a "lib" mark
+    owner/service-api: libs/
 review:                           # headless read-only Claude review (v)
   enabled: true
   claudeCmd: claude
@@ -441,6 +445,7 @@ learn:                            # learn skill rules from human reviews (L)
 | `prs.refreshIntervalSeconds` | `60` | Refresh cadence of the PR list. |
 | `prs.includeDrafts` | `true` | List draft PRs (dimmed). |
 | `prs.mergedWindowDays` | `30` | How far back the *Recently merged* group goes. |
+| `prs.libDirs` | `{}` | `owner/name` → library directory (e.g. `libs/`). A PR of that repo changing a file under it shows `lib` in the list; the list then also reads each PR's changed files (one more GraphQL point per repo and refresh, first 100 files per PR). Unset: no `lib` column. |
 | `prs.workspaces` | `{}` | `owner/name` → path of the repo's Claude workspace. Unset: the local clone under `chat.cloneRoots`, else a temp dir (`L` then unavailable). |
 | `review.enabled` | `true` | Toggle the Claude review (`v`). |
 | `review.claudeCmd` | `claude` | CLI run headless for the review. |

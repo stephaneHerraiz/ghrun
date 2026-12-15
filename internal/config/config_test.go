@@ -274,6 +274,21 @@ func TestLoadPRWorkspaces(t *testing.T) {
 	}
 }
 
+func TestLoadPRLibDirs(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.yaml")
+	y := "prs:\n  libDirs:\n    \"o/r\": libs/\n"
+	if err := os.WriteFile(p, []byte(y), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadFrom(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.PRs.LibDirs["o/r"] != "libs/" {
+		t.Errorf("got %+v", c.PRs)
+	}
+}
+
 func TestResolveReviewStorePathHonorsXDG(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", "/x")
 	got, err := ResolveReviewStorePath()
